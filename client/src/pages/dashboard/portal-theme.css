@@ -107,6 +107,25 @@ tbody tr.row-editable-active {
   box-shadow: inset 3px 0 0 var(--sidman-warning);
 }
 
+/* The design system hides the horizontal scrollbar on wide tables. On a
+   trackpad you can still swipe sideways, but with a mouse the right-hand
+   columns (Approved, Notes, Attached Files, Logged By on the shipment tables)
+   were unreachable. Show a thin, always-visible scrollbar instead.
+   scrollbar-width must be a non-`auto` value: Chrome only ignores the
+   library's ::-webkit-scrollbar { display: none } once it is set. */
+.clet-table .clet-table__content {
+  scrollbar-width: thin;
+  scrollbar-color: var(--sidman-navy-200) transparent;
+}
+.clet-table .clet-table__content::-webkit-scrollbar {
+  display: block;
+  height: 8px;
+}
+.clet-table .clet-table__content::-webkit-scrollbar-thumb {
+  background: var(--sidman-navy-200);
+  border-radius: 4px;
+}
+
 /* ==========================================================================
    🧱 CARDS & PANELS
    ==========================================================================
