@@ -15,8 +15,8 @@ importers:
         specifier: ^5.9.1
         version: 5.9.1(@standard-schema/spec@1.1.0)(ajv-formats@2.1.1(ajv@8.20.0))(ajv@8.20.0)(react-hook-form@7.85.0(react@19.2.8))(zod@4.4.3)
       '@rfdtech/components':
-        specifier: ^2.3.0
-        version: 2.3.0(e0781850f9c574e0dc6de84ea40e19da)
+        specifier: file:vendor/rfdtech-components-2.3.0.tgz
+        version: file:vendor/rfdtech-components-2.3.0.tgz(e0781850f9c574e0dc6de84ea40e19da)
       class-variance-authority:
         specifier: ^0.7.1
         version: 0.7.1
@@ -1223,8 +1223,9 @@ packages:
       react-redux:
         optional: true
 
-  '@rfdtech/components@2.3.0':
-    resolution: {integrity: sha512-hOcV5g7s0mqE4nJgIUis/VP8bioMLh2sV/ePHcPRxgnZLXZoaKNWpd+L68Q489quiI987xVRu6X4qpBcC+o+Og==}
+  '@rfdtech/components@file:vendor/rfdtech-components-2.3.0.tgz':
+    resolution: {integrity: sha512-lxeif9lG3SLUYrgF8eD/cAZ6jQWEjw8hlhCOsLhNqCJtnYhUrIk66HWdDkFdJJmtRWyR98oU75HseH2WAK+ILw==, tarball: file:vendor/rfdtech-components-2.3.0.tgz}
+    version: 2.3.0
     hasBin: true
     peerDependencies:
       '@hookform/resolvers': '>=3.0.0'
@@ -4321,7 +4322,7 @@ snapshots:
       react: 19.2.8
       react-redux: 9.3.0(@types/react@19.2.18)(react@19.2.8)(redux@5.0.1)
 
-  '@rfdtech/components@2.3.0(e0781850f9c574e0dc6de84ea40e19da)':
+  '@rfdtech/components@file:vendor/rfdtech-components-2.3.0.tgz(e0781850f9c574e0dc6de84ea40e19da)':
     dependencies:
       '@dnd-kit/core': 6.3.1(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
       '@dnd-kit/sortable': 10.0.0(@dnd-kit/core@6.3.1(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react@19.2.8)
