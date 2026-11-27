@@ -605,7 +605,29 @@ tbody tr:hover {
 .inv-totals dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 600; }
 .inv-totals .tot { padding-top: 0.4rem; border-top: 1px solid var(--clet-border); font-size: 0.95rem; }
 .inv-totals .bal dd { color: var(--clet-success); font-size: 1rem; }
+.inv-totals .dep { align-items: center; }
+.inv-totals .dep dt label { color: var(--clet-text); font-weight: 600; cursor: pointer; }
+.inv-totals .dep dd { width: 9.5rem; }
+/* A visible box, so it reads as something to type into rather than a figure. */
+.inv-totals .inv-deposit-input {
+  width: 100%; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums;
+  border: 1.5px solid var(--sidman-navy-200, #cfdcea); background: #fff;
+}
+.inv-grid--narrow { max-width: 20rem; }
 .inv-actions { display: flex; flex-wrap: wrap; gap: 0.6rem; }
+
+/* ── Receipts (reuses the invoice form layout above) ──────────────────────── */
+.rct-dialog { max-width: 44rem; }
+.rct-words {
+  margin: -0.75rem 0 0; font-size: 0.85rem; font-style: italic;
+  color: var(--clet-text-secondary);
+}
+.rct-total {
+  margin: 0; padding: 0.9rem 1.5rem 1.25rem; text-align: right;
+  font-size: 0.9rem; color: var(--clet-text-secondary);
+}
+.rct-total strong { color: var(--clet-text); font-variant-numeric: tabular-nums; }
+.rct-load-error { margin: 0 1.5rem 0.75rem; }
 
 /* ── Period reports ───────────────────────────────────────────────────────── */
 .rpt-panel { display: grid; gap: 1.5rem; }

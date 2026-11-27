@@ -195,7 +195,11 @@ if ($method === 'GET') {
                 "total_employees" => (int)$employeeCount,
                 "net_profit" => (float)$netBalance,
                 "total_shipments_today" => (int)$shipmentCountToday,
-                "net_profit_today" => (float)$netBalanceToday
+                "net_profit_today" => (float)$netBalanceToday,
+                // "Losses" on the dashboard: all money going out (every
+                // Expense row, payroll included).
+                "total_expenses" => (float)$totalExpense,
+                "total_expenses_today" => (float)$todayExpense
             ]);
         }
         elseif ($action === 'get_all_shipments') {
@@ -418,6 +422,30 @@ if ($method === 'GET') {
             }
             unset($r);
             echo json_encode($rows);
+        }
+        elseif ($action === 'next_receipt_no') {
+            // Same approach as next_invoice_no, in its own SIDMANRCT### series.
+            require_manager_email();
+            $prefix = 'SIDMANRCT';
+            $stmt = $conn->prepare(
+                "SELECT MAX(CAST(SUBSTRING(receipt_no FROM '[0-9]+$') AS INTEGER))
+                 FROM receipts WHERE receipt_no ~ ('^' || :p || '[0-9]+$')"
+            );
+            $stmt->execute([':p' => $prefix]);
+            $max = (int)$stmt->fetchColumn();
+            echo json_encode(["success" => true, "receipt_no" => $prefix . str_pad((string)($max + 1), 3, '0', STR_PAD_LEFT)]);
+        }
+        elseif ($action === 'get_receipts') {
+            require_manager_email();
+            // invoice_no is joined rather than stored, so renumbering an
+            // invoice never leaves a receipt pointing at a stale number.
+            $stmt = $conn->prepare(
+                'SELECT r.*, i.invoice_no
+                 FROM receipts r LEFT JOIN invoices i ON i.id = r.invoice_id
+                 ORDER BY r.receipt_date DESC, r.created_at DESC'
+            );
+            $stmt->execute();
+            echo json_encode($stmt->fetchAll(PDO::FETCH_ASSOC));
         }
         elseif ($action === 'get_my_profile') {
             // Self-service: any signed-in user reading their OWN record. The two
@@ -679,6 +707,7 @@ if ($method === 'POST') {
 
                 try {
                     $conn->beginTransaction();
+                    $isNew = $id === 0;
 
                     if ($id > 0) {
                         $sql = 'UPDATE invoices SET invoice_no=:no, invoice_date=:date, client_name=:name,
@@ -715,9 +744,46 @@ if ($method === 'POST') {
                         ]);
                     }
 
+                    // A Paid invoice is income. Keep exactly one Income row in
+                    // the ledger for it (linked by invoice_id), so the dashboard
+                    // and Finances see the payment — the same way payroll posts
+                    // its Expense rows. Totals come from the lines just saved.
+                    $lineStmt = $conn->prepare('SELECT section, qty, rate FROM invoice_items WHERE invoice_id = :i');
+                    $lineStmt->execute([':i' => $id]);
+                    $total = invoice_totals($lineStmt->fetchAll(PDO::FETCH_ASSOC), $fields[':vat'], $fields[':dep'])['total'];
+                    $isPaid = strcasecmp($fields[':st'], 'Paid') === 0;
+                    $incomeNote = '';
+
+                    if ($isPaid && $total > 0) {
+                        // Paid means nothing is outstanding.
+                        $conn->prepare('UPDATE invoices SET deposit = :t1 WHERE id = :i AND deposit < :t2')
+                             ->execute([':t1' => $total, ':t2' => $total, ':i' => $id]);
+
+                        $ledger = [
+                            ':amt'  => $total,
+                            ':ref'  => $invoiceNo,
+                            ':bol'  => $fields[':bl'] !== '' ? $fields[':bl'] : null,
+                            ':note' => "Recorded automatically from invoice $invoiceNo ($client). Edit the invoice to change it.",
+                            ':i'    => $id,
+                        ];
+                        $upd = $conn->prepare("UPDATE transactions SET type = 'Income', amount = :amt, reference_no = :ref,
+                                               bill_of_lading = :bol, notes = :note WHERE invoice_id = :i");
+                        $upd->execute($ledger);
+                        if ($upd->rowCount() === 0) {
+                            $conn->prepare("INSERT INTO transactions (type, amount, category, reference_no, bill_of_lading, notes, invoice_id)
+                                            VALUES ('Income', :amt, 'Invoice Payment', :ref, :bol, :note, :i)")
+                                 ->execute($ledger);
+                        }
+                        $incomeNote = sprintf(' — GH₵%s recorded as income', number_format($total, 2));
+                    } else {
+                        $del = $conn->prepare('DELETE FROM transactions WHERE invoice_id = :i');
+                        $del->execute([':i' => $id]);
+                        if ($del->rowCount() > 0) { $incomeNote = ' — no longer Paid, income entry removed'; }
+                    }
+
                     $conn->commit();
-                    log_audit_event($conn, $email, $id > 0 ? 'update' : 'create', 'invoice',
-                        "Saved invoice $invoiceNo for $client");
+                    log_audit_event($conn, $email, $isNew ? 'create' : 'update', 'invoice',
+                        "Saved invoice $invoiceNo for $client$incomeNote");
                     echo json_encode(["success" => true, "id" => $id]);
                 } catch (PDOException $e) {
                     if ($conn->inTransaction()) { $conn->rollBack(); }
@@ -735,6 +801,87 @@ if ($method === 'POST') {
             $stmt = $conn->prepare('DELETE FROM invoices WHERE id = :i');
             $stmt->execute([':i' => $id]);
             log_audit_event($conn, $email, 'delete', 'invoice', "Deleted invoice #$id");
+            echo json_encode(["success" => true]);
+        }
+        elseif ($action === 'save_receipt') {
+            // Create or update. The amount check mirrors the table's CHECK
+            // constraint so the manager gets a readable message, not a PDO one.
+            $email = require_manager_email();
+
+            $id        = isset($_POST['id']) && $_POST['id'] !== '' ? (int)$_POST['id'] : 0;
+            $receiptNo = trim($_POST['receipt_no'] ?? '');
+            $from      = trim($_POST['received_from'] ?? '');
+            $amountRaw = trim((string)($_POST['amount'] ?? ''));
+            $amount    = is_numeric($amountRaw) ? round((float)$amountRaw, 2) : 0.0;
+            $methods   = ['Cash', 'Bank Transfer', 'Mobile Money', 'Cheque'];
+            $methodIn  = trim($_POST['payment_method'] ?? '');
+            $payMethod = in_array($methodIn, $methods, true) ? $methodIn : 'Cash';
+            $invoiceId = isset($_POST['invoice_id']) && $_POST['invoice_id'] !== '' ? (int)$_POST['invoice_id'] : null;
+            $dateIn    = trim($_POST['receipt_date'] ?? '');
+            $date      = preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateIn) ? $dateIn : date('Y-m-d');
+
+            if ($receiptNo === '' || $from === '') {
+                http_response_code(400);
+                echo json_encode(["error" => "A receipt number and who the payment was received from are required."]);
+            } elseif ($amount <= 0) {
+                http_response_code(400);
+                echo json_encode(["error" => "Enter an amount greater than zero."]);
+            } else {
+                $fields = [
+                    ':no'     => $receiptNo,
+                    ':date'   => $date,
+                    ':from'   => $from,
+                    ':ph'     => trim($_POST['client_phone'] ?? ''),
+                    ':amt'    => $amount,
+                    ':method' => $payMethod,
+                    ':ref'    => trim($_POST['payment_reference'] ?? ''),
+                    ':desc'   => trim($_POST['description'] ?? ''),
+                    ':inv'    => $invoiceId,
+                ];
+                try {
+                    if ($id > 0) {
+                        $stmt = $conn->prepare(
+                            'UPDATE receipts SET receipt_no=:no, receipt_date=:date, received_from=:from,
+                             client_phone=:ph, amount=:amt, payment_method=:method, payment_reference=:ref,
+                             description=:desc, invoice_id=:inv, updated_by=:by, updated_at=CURRENT_TIMESTAMP
+                             WHERE id=:id'
+                        );
+                        $stmt->execute($fields + [':by' => $email, ':id' => $id]);
+                        $event = 'update';
+                    } else {
+                        $stmt = $conn->prepare(
+                            'INSERT INTO receipts (receipt_no, receipt_date, received_from, client_phone, amount,
+                             payment_method, payment_reference, description, invoice_id, created_by)
+                             VALUES (:no,:date,:from,:ph,:amt,:method,:ref,:desc,:inv,:by) RETURNING id'
+                        );
+                        $stmt->execute($fields + [':by' => $email]);
+                        $id = (int)$stmt->fetchColumn();
+                        $event = 'create';
+                    }
+                    log_audit_event($conn, $email, $event, 'receipt',
+                        sprintf('Saved receipt %s for %s (GH₵%s)', $receiptNo, $from, number_format($amount, 2)));
+                    echo json_encode(["success" => true, "id" => $id]);
+                } catch (PDOException $e) {
+                    http_response_code(400);
+                    $m = $e->getMessage();
+                    if (strpos($m, 'receipts_receipt_no_key') !== false) {
+                        $msg = "Receipt number $receiptNo already exists.";
+                    } elseif (strpos($m, 'receipts_invoice_id_fkey') !== false) {
+                        $msg = "The linked invoice no longer exists. Pick another or clear the link.";
+                    } else {
+                        $msg = $m;
+                    }
+                    echo json_encode(["error" => $msg]);
+                }
+            }
+        }
+        elseif ($action === 'delete_receipt') {
+            $email = require_manager_email();
+            $id = (int)($_POST['id'] ?? 0);
+            $stmt = $conn->prepare('DELETE FROM receipts WHERE id = :i RETURNING receipt_no');
+            $stmt->execute([':i' => $id]);
+            $no = $stmt->fetchColumn();
+            log_audit_event($conn, $email, 'delete', 'receipt', 'Deleted receipt ' . ($no ?: "#$id"));
             echo json_encode(["success" => true]);
         }
         elseif ($action === 'update_my_profile') {

@@ -4,13 +4,15 @@ import { getCurrentUser, serverLogout, displayNameFromEmail, initialsFromEmail }
 import { authFetch } from '../../utils/authFetch';
 import ProfileMenu from './components/ProfileMenu';
 import InvoiceManager from './components/InvoiceManager';
+import ReceiptManager from './components/ReceiptManager';
+import { Receipt } from 'lucide-react';
 import ReportsPanel from './components/ReportsPanel';
 import CustomerManager from './components/CustomerManager';
 import { SHIPMENT_COLUMNS, TRANSACTION_COLUMNS, printReport } from '../../utils/reportExport';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { FiBarChart2, FiFileText, FiGrid, FiUsers, FiDollarSign, FiPackage, FiClock, FiUserCheck, FiCreditCard, FiRefreshCw, FiDownload, FiCheck, FiTrash2, FiPaperclip, FiMoreHorizontal, FiActivity, FiEdit2 } from 'react-icons/fi';
+import { FiBarChart2, FiFileText, FiGrid, FiUsers, FiDollarSign, FiPackage, FiClock, FiUserCheck, FiCreditCard, FiRefreshCw, FiDownload, FiCheck, FiTrash2, FiPaperclip, FiMoreHorizontal, FiActivity, FiEdit2, FiTrendingDown } from 'react-icons/fi';
 import {
   ThemeProvider, AppLayout, AppSidebar, AppBody, AppHeader, AppHeaderActions,   Sidebar, SidebarHeader, SidebarContent, SidebarFooter, SidebarNav, SidebarGroup, SidebarItem, SidebarLink,
   MetricCard, Card, CardHeader, CardTitle, CardActions, Button, Badge,
@@ -34,6 +36,8 @@ const NAV_ITEMS = [
   { key: 'financials', label: 'Finances', icon: <FiDollarSign /> },
   { key: 'customers', label: 'Customers', icon: <FiUsers /> },
   { key: 'invoices', label: 'Invoices', icon: <FiFileText /> },
+  // Feather has no receipt icon; Lucide is Feather's successor, so it matches.
+  { key: 'receipts', label: 'Receipts', icon: <Receipt size="1em" strokeWidth={2} /> },
   { key: 'reports', label: 'Reports', icon: <FiBarChart2 /> },
   { key: 'audit', label: 'Audit Log', icon: <FiActivity /> },
 ];
@@ -52,6 +56,7 @@ const TAB_META = {
   customers: { title: 'Customers', subtitle: 'Client register and demographics', searchPlaceholder: 'Search customers...' },
   reports: { title: 'Reports', subtitle: 'Operations and financial summary for any period', searchPlaceholder: '' },
   invoices: { title: 'Invoices', subtitle: 'Create, edit, and print client invoices', searchPlaceholder: 'Search invoices...' },
+  receipts: { title: 'Receipts', subtitle: 'Record and print receipts for payments received', searchPlaceholder: 'Search receipts...' },
   audit: { title: 'Audit Log', subtitle: 'Every login, export, and change across the system', searchPlaceholder: 'Search audit log...' },
 };
 
@@ -72,6 +77,7 @@ const AUDIT_EVENT_BADGE = {
 const DEPARTMENTS = [
   { value: 'Customer Service / Front Desk', label: 'Customer Service / Front Desk' },
   { value: 'Operations / Logistics', label: 'Operations / Logistics' },
+  { value: 'Marketing / Sales', label: 'Marketing / Sales' },
 ];
 
 const employeeFormSchema = z.object({
@@ -191,7 +197,7 @@ function ManagerDashboardInner() {
     defaultValues: { containerNo: '', clientName: '', status: 'Pending Customs Review', origin: '', destination: '', notes: '' },
   });
 
-  const [stats, setStats] = useState({ total_shipments: 0, total_employees: 0, net_profit: 0, total_shipments_today: 0, net_profit_today: 0 });
+  const [stats, setStats] = useState({ total_shipments: 0, total_employees: 0, net_profit: 0, total_shipments_today: 0, net_profit_today: 0, total_expenses: 0, total_expenses_today: 0 });
   const [statsLoading, setStatsLoading] = useState(true);
   const [employees, setEmployees] = useState([]);
   const [transactions, setTransactions] = useState([]);
@@ -273,7 +279,9 @@ function ManagerDashboardInner() {
           total_employees: dataOverview.total_employees || 0,
           net_profit: dataOverview.net_profit !== undefined ? dataOverview.net_profit : 0,
           total_shipments_today: dataOverview.total_shipments_today || 0,
-          net_profit_today: dataOverview.net_profit_today !== undefined ? dataOverview.net_profit_today : 0
+          net_profit_today: dataOverview.net_profit_today !== undefined ? dataOverview.net_profit_today : 0,
+          total_expenses: dataOverview.total_expenses || 0,
+          total_expenses_today: dataOverview.total_expenses_today || 0
         });
       } else {
         setError(dataOverview?.error || 'Failed to load dashboard statistics. Please refresh.');
@@ -914,6 +922,8 @@ function ManagerDashboardInner() {
   const netProfitTodayIsNegative = !isNaN(netProfitTodayValue) && netProfitTodayValue < 0;
   const netProfitTodayFormatted = `GH₵${!isNaN(netProfitTodayValue) ? Math.abs(netProfitTodayValue).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '0.00'}`;
 
+  const formatCedis = (v) => `GH₵${(parseFloat(v) || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
   if (checkingAuth) {
     return (
       <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '100vh', background: '#0f172a' }}>
@@ -996,6 +1006,15 @@ function ManagerDashboardInner() {
                     description="Income minus expenses, since midnight"
                     trend={netProfitTodayIsNegative ? 'down' : 'up'}
                   />
+                  <MetricCard
+                    variant="soft"
+                    animate
+                    className="sidman-metric sidman-metric--red"
+                    icon={<FiTrendingDown />}
+                    label="Losses Today"
+                    value={statsLoading ? '…' : formatCedis(stats.total_expenses_today)}
+                    description="Expenses since midnight"
+                  />
                 </div>
               </div>
 
@@ -1005,6 +1024,21 @@ function ManagerDashboardInner() {
                   <MetricCard variant="soft" animate className="sidman-metric sidman-metric--navy" mark="hwemudua" icon={<FiPackage />} label="Total Logged Shipments" value={statsLoading ? '…' : stats.total_shipments} description="All-time total" />
                   <MetricCard variant="soft" animate className="sidman-metric sidman-metric--amber" mark="mate-masie" icon={<FiClock />} label="Pending Review" value={statsLoading ? '…' : pendingShipments.length} description="Awaiting manager approval" />
                   <MetricCard variant="soft" animate className="sidman-metric sidman-metric--purple" mark="akoma-ntoaso" icon={<FiUserCheck />} label="Registered Field Agents" value={statsLoading ? '…' : stats.total_employees} description="Active accounts" />
+                </div>
+              </div>
+
+              <div className="mgr-metric-section">
+                <h4 className="mgr-metric-section-label">All-Time Finances</h4>
+                <div className="mgr-metric-grid">
+                  <MetricCard
+                    variant="soft"
+                    animate
+                    className="sidman-metric sidman-metric--red"
+                    icon={<FiTrendingDown />}
+                    label="Total Losses"
+                    value={statsLoading ? '…' : formatCedis(stats.total_expenses)}
+                    description="All expenses, payroll included"
+                  />
                   <MetricCard
                     variant="soft"
                     animate
@@ -1605,6 +1639,10 @@ function ManagerDashboardInner() {
 
           {activeTab === 'invoices' && (
             <InvoiceManager apiUrl={API_URL} onToast={toast} />
+          )}
+
+          {activeTab === 'receipts' && (
+            <ReceiptManager apiUrl={API_URL} onToast={toast} />
           )}
 
           {activeTab === 'audit' && (

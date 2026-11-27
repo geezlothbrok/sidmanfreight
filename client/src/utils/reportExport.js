@@ -213,6 +213,10 @@ export function printReport({ reportKey, rows, generatedBy, columns }) {
   const cols = columns || columnsFor(reportKey);
   if (!cols || !rows || rows.length === 0) return false;
 
+  // Another document's print stylesheet would hide this one's root, so only one
+  // may be active at a time (invoice, receipt, report, period summary).
+  document.querySelectorAll('style[id^="sfc-"][id$="-style"]').forEach((s) => { if (s.id !== 'sfc-report-style') s.remove(); });
+
   let style = document.getElementById('sfc-report-style');
   if (!style) {
     style = document.createElement('style');

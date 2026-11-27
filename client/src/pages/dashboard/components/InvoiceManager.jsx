@@ -189,7 +189,8 @@ export default function InvoiceManager({ apiUrl, onToast }) {
             <DialogTitle>{editing?.id ? `Edit invoice ${editing.invoice_no}` : 'New invoice'}</DialogTitle>
             <DialogDescription>
               Every field is editable. VAT is charged on the contract service
-              charges only — third-party payments pass through untaxed.
+              charges only — third-party payments pass through untaxed. Saving an
+              invoice as Paid records its total as income in Finances.
             </DialogDescription>
 
             {editing ? (
@@ -205,7 +206,15 @@ export default function InvoiceManager({ apiUrl, onToast }) {
                     <Dropdown
                       aria-label="Status"
                       value={editing.status}
-                      onValueChange={(v) => setEditing((s) => ({ ...s, status: v ?? 'Draft' }))}
+                      onValueChange={(v) => setEditing((s) => {
+                        const status = v ?? 'Draft';
+                        // Paid means fully paid: fill the deposit so Outstanding reads 0.
+                        if (status === 'Paid') {
+                          const { total } = computeTotals(s.items, s.vat_rate, s.deposit);
+                          if (Number(s.deposit || 0) < total) return { ...s, status, deposit: String(total) };
+                        }
+                        return { ...s, status };
+                      })}
                       options={['Draft', 'Issued', 'Paid'].map((v) => ({ value: v, label: v }))}
                     />
                   </FieldControl></Field>
@@ -268,12 +277,9 @@ export default function InvoiceManager({ apiUrl, onToast }) {
                   </div>
                 ))}
 
-                <div className="inv-grid">
+                <div className="inv-grid inv-grid--narrow">
                   <Field><FieldLabel>VAT rate (%)</FieldLabel><FieldControl>
                     <Input value={editing.vat_rate} onChange={setField('vat_rate')} inputMode="decimal" />
-                  </FieldControl></Field>
-                  <Field><FieldLabel>Deposit</FieldLabel><FieldControl>
-                    <Input value={editing.deposit} onChange={setField('deposit')} inputMode="decimal" />
                   </FieldControl></Field>
                 </div>
 
@@ -284,7 +290,24 @@ export default function InvoiceManager({ apiUrl, onToast }) {
                     <div><dt>Subtotal</dt><dd>{money(totals.subtotal)}</dd></div>
                     <div><dt>VAT {Number(editing.vat_rate)}% on services</dt><dd>{money(totals.vat)}</dd></div>
                     <div className="tot"><dt>Total bill</dt><dd>GH₵{money(totals.total)}</dd></div>
-                    <div><dt>Deposit</dt><dd>{money(totals.deposit)}</dd></div>
+                    {/* Entered right here: this is where managers look for it, and
+                        Outstanding updates as they type. */}
+                    <div className="dep">
+                      <dt><label htmlFor="inv-deposit">Deposit paid</label></dt>
+                      <dd>
+                        <Input
+                          id="inv-deposit"
+                          className="inv-deposit-input"
+                          value={editing.deposit}
+                          onChange={(e) =>
+                            setEditing((v) => ({ ...v, deposit: e.target.value.replace(/[^\d.]/g, '') }))
+                          }
+                          onFocus={(e) => e.target.select()}
+                          inputMode="decimal"
+                          placeholder="0.00"
+                        />
+                      </dd>
+                    </div>
                     <div className="bal"><dt>Outstanding</dt><dd>GH₵{money(totals.balance)}</dd></div>
                   </dl>
                 ) : null}

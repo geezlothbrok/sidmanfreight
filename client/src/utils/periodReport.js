@@ -240,6 +240,10 @@ const REPORT_CSS = `
 export function printPeriodReport(data, generatedBy) {
   if (!data) return false;
 
+  // Another document's print stylesheet would hide this one's root, so only one
+  // may be active at a time (invoice, receipt, report, period summary).
+  document.querySelectorAll('style[id^="sfc-"][id$="-style"]').forEach((s) => { if (s.id !== 'sfc-period-style') s.remove(); });
+
   let style = document.getElementById('sfc-period-style');
   if (!style) {
     style = document.createElement('style');

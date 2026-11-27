@@ -33,8 +33,8 @@ export const DEFAULT_ITEMS = [
 ];
 
 export const SECTION_LABELS = {
-  1: '3RD PARTY PAYMENTS — W/HT NOT APPLICABLE',
-  2: 'CONTRACT SERVICE CHARGES — W/HT APPLICABLE',
+  1: '3RD PARTY PAYMENTS',
+  2: 'CONTRACT SERVICE CHARGES',
 };
 
 const num = (v) => {
@@ -246,6 +246,10 @@ const INVOICE_CSS = `
 /** Renders into a hidden node and opens the print dialog (Save as PDF). */
 export function printInvoice(invoice) {
   if (!invoice) return false;
+
+  // Another document's print stylesheet would hide this one's root, so only one
+  // may be active at a time (invoice, receipt, report, period summary).
+  document.querySelectorAll('style[id^="sfc-"][id$="-style"]').forEach((s) => { if (s.id !== 'sfc-invoice-style') s.remove(); });
 
   let style = document.getElementById('sfc-invoice-style');
   if (!style) {

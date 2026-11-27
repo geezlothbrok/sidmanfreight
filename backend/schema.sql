@@ -5,7 +5,8 @@
 --
 -- Generated from the working local database, so it already includes every
 -- migration applied during development (invoices, customers, and the shipment
--- regime / consignment-type classification).
+-- regime / consignment-type classification). Receipts and the invoice →
+-- ledger link were added by hand afterwards — see the blocks at the end.
 --
 -- Two deliberate choices carried over from the original design:
 --
@@ -331,5 +332,35 @@ ALTER TABLE ONLY public.shipments
 
 ALTER TABLE ONLY public.transaction_files
     ADD CONSTRAINT transaction_files_transaction_id_fkey FOREIGN KEY (transaction_id) REFERENCES public.transactions(id) ON DELETE CASCADE;
+
+-- Payment receipts (backend/receipts_pg.sql). Added after this file was
+-- generated, so it is written by hand rather than dumped.
+CREATE TABLE IF NOT EXISTS public.receipts (
+    id                SERIAL PRIMARY KEY,
+    receipt_no        character varying(60)  NOT NULL UNIQUE,
+    receipt_date      date                   DEFAULT CURRENT_DATE NOT NULL,
+    received_from     character varying(200) NOT NULL,
+    client_phone      character varying(60),
+    amount            numeric(12,2)          NOT NULL CHECK (amount > 0),
+    payment_method    character varying(30)  DEFAULT 'Cash' NOT NULL
+                      CHECK (payment_method IN ('Cash', 'Bank Transfer', 'Mobile Money', 'Cheque')),
+    payment_reference character varying(150),
+    description       text,
+    invoice_id        integer REFERENCES public.invoices(id) ON DELETE SET NULL,
+    created_by        character varying(150),
+    created_at        timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_by        character varying(150),
+    updated_at        timestamp without time zone
+);
+
+CREATE INDEX IF NOT EXISTS idx_receipts_no      ON public.receipts USING btree (upper((receipt_no)::text));
+CREATE INDEX IF NOT EXISTS idx_receipts_created ON public.receipts USING btree (created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_receipts_invoice ON public.receipts USING btree (invoice_id);
+
+-- Paid invoices post an Income row to the ledger (backend/invoice_income_pg.sql).
+ALTER TABLE public.transactions
+    ADD COLUMN IF NOT EXISTS invoice_id integer REFERENCES public.invoices(id) ON DELETE CASCADE;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_transactions_invoice
+    ON public.transactions USING btree (invoice_id) WHERE (invoice_id IS NOT NULL);
 
 \unrestrict yCiwWwVlHXHR9ZsGpywuuKGE20ypiG9YBiN8rTUYhEbmJ0yZv0ZSmTy2SK0GhcH
