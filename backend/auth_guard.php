@@ -11,7 +11,8 @@
 // request; this file verifies it locally — no external identity provider, no
 // per-request network call — then enforces the same role split the frontend
 // uses. Passwords are stored hashed: the two fixed accounts (manager, finance)
-// in auth_config.php, every other staffer in employees.password_hash.
+// in auth_config.php (or role_credentials once changed from the portal), every
+// other staffer in employees.password_hash.
 
 require_once __DIR__ . '/config.php'; // JWT_SECRET, MANAGER/FINANCE creds, ALLOWED_ORIGIN, COOKIE_SAMESITE
 require_once __DIR__ . '/jwt.php';
@@ -96,6 +97,36 @@ function role_for_email($email) {
     return 'Agent';
 }
 
+// The server-configured hash for a fixed account (manager or finance), or null
+// for anyone else.
+function fixed_account_server_hash($email) {
+    $email = strtolower(trim($email));
+    if ($email === strtolower(MANAGER_EMAIL)) return MANAGER_PASSWORD_HASH;
+    if ($email === strtolower(FINANCE_EMAIL)) return FINANCE_PASSWORD_HASH;
+    return null;
+}
+
+// The hash a fixed account currently signs in with. A password changed from the
+// portal (role_credentials) wins, but only while the server hash it was set
+// against is still in force: rotating MANAGER_PASSWORD_HASH / FINANCE_PASSWORD_HASH
+// is the recovery route for a forgotten password, so a rotated server hash
+// always takes over again. If the table doesn't exist yet, the server hash is used.
+function fixed_account_hash($conn, $email) {
+    $email = strtolower(trim($email));
+    $serverHash = fixed_account_server_hash($email);
+    try {
+        $stmt = $conn->prepare('SELECT password_hash, base_hash FROM role_credentials WHERE email = :e LIMIT 1');
+        $stmt->execute([':e' => $email]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if ($row && hash_equals((string)$row['base_hash'], (string)$serverHash)) {
+            return $row['password_hash'];
+        }
+    } catch (PDOException $e) {
+        // role_credentials not created yet: fall through to the server hash.
+    }
+    return $serverHash;
+}
+
 // Checks a login attempt. Returns the caller's role on success, or false if the
 // email is unknown / password wrong / portal access revoked. Used only by the
 // `login` action — every other endpoint trusts the issued JWT instead.
@@ -103,10 +134,10 @@ function verify_portal_login($conn, $email, $password) {
     $email = strtolower(trim($email));
 
     if ($email === strtolower(MANAGER_EMAIL)) {
-        return password_verify($password, MANAGER_PASSWORD_HASH) ? 'Manager' : false;
+        return password_verify($password, fixed_account_hash($conn, $email)) ? 'Manager' : false;
     }
     if ($email === strtolower(FINANCE_EMAIL)) {
-        return password_verify($password, FINANCE_PASSWORD_HASH) ? 'Finance' : false;
+        return password_verify($password, fixed_account_hash($conn, $email)) ? 'Finance' : false;
     }
 
     // Regular staffer: must be an employees row with portal_access still on

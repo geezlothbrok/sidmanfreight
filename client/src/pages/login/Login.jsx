@@ -76,7 +76,7 @@ function Login() {
   // point users there instead of silently doing nothing.
   const handleForgotPassword = () => {
     setError('');
-    setMessage('Passwords are managed by your manager. Please contact them to have your portal password reset.');
+    setMessage('To change your password, sign in and open your profile menu (top right), then Account Settings. Forgot it? Staff can ask the manager to reset it; the manager can contact the website administrator.');
   };
 
   return (

@@ -490,6 +490,7 @@ if ($method === 'GET') {
                         "email" => $email, "role" => $role, "name" => null,
                         "phone" => null, "status" => "Active",
                         "fixed_account" => true, "can_edit" => false,
+                        "can_change_password" => true,
                     ],
                 ]);
             } else {
@@ -502,6 +503,7 @@ if ($method === 'GET') {
                 } else {
                     $row['fixed_account'] = false;
                     $row['can_edit'] = true;
+                    $row['can_change_password'] = true;
                     echo json_encode(["success" => true, "profile" => $row]);
                 }
             }
@@ -937,9 +939,39 @@ if ($method === 'POST') {
             // Self-service password change. Requires the CURRENT password, so a
             // borrowed session cannot silently lock the real owner out.
             $email = require_authenticated_email();
-            if ($email === strtolower(MANAGER_EMAIL) || $email === strtolower(FINANCE_EMAIL)) {
-                http_response_code(400);
-                echo json_encode(["error" => "The manager and finance passwords are set on the server (auth_config.php) and cannot be changed here."]);
+            if (fixed_account_server_hash($email) !== null) {
+                // Manager / finance: no employees row, so the new hash goes in
+                // role_credentials, tied to the server hash in force right now
+                // (see fixed_account_hash in auth_guard.php).
+                $current = (string)($_POST['current_password'] ?? '');
+                $next    = (string)($_POST['new_password'] ?? '');
+                $check = validate_portal_password($next);
+                if ($check !== true) {
+                    http_response_code(400);
+                    echo json_encode(["error" => $check]);
+                } elseif (!password_verify($current, fixed_account_hash($conn, $email))) {
+                    http_response_code(403);
+                    echo json_encode(["error" => "Your current password is not correct."]);
+                } else {
+                    $conn->exec('CREATE TABLE IF NOT EXISTS role_credentials (
+                        email VARCHAR(150) PRIMARY KEY,
+                        password_hash TEXT NOT NULL,
+                        base_hash TEXT NOT NULL,
+                        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)');
+                    $upd = $conn->prepare('INSERT INTO role_credentials (email, password_hash, base_hash, updated_at)
+                                           VALUES (:e, :h, :b, NOW())
+                                           ON CONFLICT (email) DO UPDATE
+                                              SET password_hash = EXCLUDED.password_hash,
+                                                  base_hash = EXCLUDED.base_hash,
+                                                  updated_at = NOW()');
+                    $upd->execute([
+                        ':e' => $email,
+                        ':h' => password_hash($next, PASSWORD_DEFAULT),
+                        ':b' => fixed_account_server_hash($email),
+                    ]);
+                    log_audit_event($conn, $email, 'update', 'account', 'Changed their own portal password');
+                    echo json_encode(["success" => true]);
+                }
             } else {
                 $current = (string)($_POST['current_password'] ?? '');
                 $next    = (string)($_POST['new_password'] ?? '');

@@ -363,4 +363,14 @@ ALTER TABLE public.transactions
 CREATE UNIQUE INDEX IF NOT EXISTS uq_transactions_invoice
     ON public.transactions USING btree (invoice_id) WHERE (invoice_id IS NOT NULL);
 
+
+-- Self-service passwords for the fixed manager/finance accounts
+-- (backend/role_credentials_pg.sql).
+CREATE TABLE IF NOT EXISTS public.role_credentials (
+    email         character varying(150) PRIMARY KEY,
+    password_hash text                   NOT NULL,
+    base_hash     text                   NOT NULL,
+    updated_at    timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
 \unrestrict yCiwWwVlHXHR9ZsGpywuuKGE20ypiG9YBiN8rTUYhEbmJ0yZv0ZSmTy2SK0GhcH

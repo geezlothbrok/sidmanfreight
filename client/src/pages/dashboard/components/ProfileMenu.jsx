@@ -3,7 +3,7 @@ import { FiUser, FiSettings } from 'react-icons/fi';
 import {
   ProfilePopover,
   Dialog, DialogPortal, DialogOverlay, DialogContent, DialogTitle, DialogDescription,
-  Field, FieldLabel, FieldControl, FieldError, Input, Button,
+  Field, FieldLabel, FieldControl, FieldDescription, Input, Button,
 } from '@rfdtech/components';
 
 import { authFetch } from '../../../utils/authFetch';
@@ -18,9 +18,10 @@ import { displayNameFromEmail, initialsFromEmail } from '../../../utils/auth';
  *   update_my_profile  — their own contact details
  *   change_my_password — requires the current password
  *
- * The fixed manager/finance accounts have no `employees` row (their credentials
- * live in auth_config.php on the server), so the API reports `can_edit: false`
- * and this component shows a read-only profile and explains why.
+ * The fixed manager/finance accounts have no `employees` row, so the API reports
+ * `can_edit: false` and the profile is read-only. Every account can change its
+ * own password (`can_change_password`): for the fixed accounts the server keeps
+ * the new hash in role_credentials.
  */
 export default function ProfileMenu({ apiUrl, email, role, onSignOut }) {
   const [profileOpen, setProfileOpen] = useState(false);
@@ -179,10 +180,9 @@ export default function ProfileMenu({ apiUrl, email, role, onSignOut }) {
             <DialogTitle>Account settings</DialogTitle>
             <DialogDescription>Change the password you use to sign in.</DialogDescription>
 
-            {profile && !profile.can_edit ? (
+            {profile && profile.can_change_password === false ? (
               <p className="profile-note">
-                The {role.toLowerCase()} password is set on the server in
-                auth_config.php and cannot be changed from the portal.
+                The {role.toLowerCase()} password cannot be changed from the portal.
               </p>
             ) : (
               <form onSubmit={savePassword} className="profile-form">
@@ -199,7 +199,7 @@ export default function ProfileMenu({ apiUrl, email, role, onSignOut }) {
                     <Input id="new-pw" type="password" value={newPassword}
                       onChange={(e) => setNewPassword(e.target.value)} autoComplete="new-password" />
                   </FieldControl>
-                  <FieldError>At least 6 characters.</FieldError>
+                  <FieldDescription>At least 6 characters.</FieldDescription>
                 </Field>
                 <Field>
                   <FieldLabel htmlFor="confirm-pw">Confirm new password</FieldLabel>
