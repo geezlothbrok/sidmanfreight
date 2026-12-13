@@ -3,7 +3,7 @@ import { FiPlus, FiEdit2, FiTrash2, FiPrinter, FiSave, FiX } from 'react-icons/f
 import {
   Card, CardHeader, CardTitle, CardActions, Button, Badge,
   Table, TableHeader, TableSearch, TableContent, TableFooter, TablePagination, useTableState,
-  Field, FieldLabel, FieldControl, Input, Dropdown,
+  Field, FieldLabel, FieldControl, FieldDescription, Input, Dropdown, Combobox,
   Dialog, DialogPortal, DialogOverlay, DialogContent, DialogTitle, DialogDescription,
 } from '@rfdtech/components';
 
@@ -15,6 +15,25 @@ import {
 const money = (n) =>
   Number(n || 0).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
+const shortDate = (ts) => {
+  const d = ts ? new Date(String(ts).replace(' ', 'T')) : null;
+  return d && !Number.isNaN(d.getTime())
+    ? d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+    : '';
+};
+
+/** One line per shipment in the picker: who, which B/L, when, and any warning. */
+const shipmentLabel = (s) => {
+  const flags = [];
+  if (s.invoice_no) flags.push(`already on ${s.invoice_no}`);
+  else if (!Number(s.approved)) flags.push('awaiting approval');
+  return [
+    s.clientName,
+    s.containerNo,
+    shortDate(s.timestamp),
+  ].filter(Boolean).join(' — ') + (flags.length ? ` (${flags.join(', ')})` : '');
+};
+
 const blank = () => ({
   id: '', invoice_no: '', invoice_date: new Date().toISOString().slice(0, 10),
   client_name: '', client_address: '', client_phone: '', subject: '',
@@ -25,6 +44,8 @@ const blank = () => ({
 
 export default function InvoiceManager({ apiUrl, onToast }) {
   const [invoices, setInvoices] = useState([]);
+  const [shipments, setShipments] = useState([]);
+  const [shipmentId, setShipmentId] = useState('');
   const [editing, setEditing] = useState(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -42,6 +63,48 @@ export default function InvoiceManager({ apiUrl, onToast }) {
   }, [apiUrl]);
 
   useEffect(() => { load(); }, [load]);
+
+  // Refetched each time the form opens, so a shipment logged a minute ago is
+  // already in the list.
+  const loadShipments = useCallback(async () => {
+    try {
+      const res = await authFetch(`${apiUrl}?action=get_invoice_shipments`);
+      const data = await res.json().catch(() => []);
+      if (Array.isArray(data)) setShipments(data);
+    } catch {
+      /* the picker just stays empty; typing the details still works */
+    }
+  }, [apiUrl]);
+
+  const openForm = (draft) => {
+    setShipmentId('');
+    setError('');
+    setEditing(draft);
+    loadShipments();
+  };
+
+  /** Fills the client block from a logged shipment. Subject stays the manager's to write. */
+  const pickShipment = (value) => {
+    const id = value ?? '';
+    setShipmentId(id);
+    const s = shipments.find((x) => String(x.id) === String(id));
+    if (!s) return;
+    setEditing((v) => {
+      const next = { ...v, client_name: s.clientName || v.client_name };
+      if (s.client_phone) next.client_phone = s.client_phone;
+      if (s.client_location) next.client_address = s.client_location;
+      if (s.containerNo) next.bl_no = s.containerNo;
+      if (s.regime === 'Export') next.mode = (v.mode || 'INBOUND - SEA').replace(/^INBOUND/i, 'OUTBOUND');
+      if (s.regime === 'Import') next.mode = (v.mode || 'INBOUND - SEA').replace(/^OUTBOUND/i, 'INBOUND');
+      return next;
+    });
+  };
+
+  const shipmentOptions = useMemo(
+    () => shipments.map((s) => ({ value: String(s.id), label: shipmentLabel(s) })),
+    [shipments]
+  );
+  const pickedShipment = shipments.find((x) => String(x.id) === String(shipmentId));
 
   // Totals recompute as the user types, using the same rule the server applies.
   const totals = useMemo(
@@ -76,7 +139,7 @@ export default function InvoiceManager({ apiUrl, onToast }) {
     } catch {
       /* leave it blank for the user to type */
     }
-    setEditing(draft);
+    openForm(draft);
   };
 
   const save = async () => {
@@ -109,8 +172,22 @@ export default function InvoiceManager({ apiUrl, onToast }) {
     load();
   };
 
+  const editRow = (row) => openForm({
+    ...row,
+    items: (row.items || []).map((i) => ({ ...i, qty: i.qty ?? '', rate: i.rate ?? '' })),
+  });
+
+  // Managers click the invoice number or the status expecting to change it
+  // (the pencil sits at the far right, off-screen on a laptop), so both open
+  // the edit form too.
   const columns = [
-    { id: 'invoice_no', header: 'Invoice #', sortable: true, cell: ({ row }) => <strong>{row.invoice_no}</strong> },
+    {
+      id: 'invoice_no', header: 'Invoice #', sortable: true, cell: ({ row }) => (
+        <button type="button" className="inv-cell-link" onClick={() => editRow(row)} title="Edit invoice">
+          <strong>{row.invoice_no}</strong>
+        </button>
+      ),
+    },
     { id: 'client_name', header: 'Client', sortable: true, cell: ({ row }) => row.client_name },
     { id: 'subject', header: 'Subject', cell: ({ row }) => row.subject || '—' },
     { id: 'bl_no', header: 'B/L no.', cell: ({ row }) => row.bl_no || '—' },
@@ -124,9 +201,16 @@ export default function InvoiceManager({ apiUrl, onToast }) {
     },
     {
       id: 'status', header: 'Status', cell: ({ row }) => (
-        <Badge variant={row.status === 'Paid' ? 'success' : row.status === 'Issued' ? 'info' : 'neutral'}>
-          {row.status}
-        </Badge>
+        <button
+          type="button" className="inv-cell-link"
+          onClick={() => editRow(row)}
+          title="Change status"
+          aria-label={`Status ${row.status}. Edit invoice ${row.invoice_no} to change it`}
+        >
+          <Badge variant={row.status === 'Paid' ? 'success' : row.status === 'Issued' ? 'primary' : 'default'}>
+            {row.status}
+          </Badge>
+        </button>
       ),
     },
     {
@@ -137,10 +221,7 @@ export default function InvoiceManager({ apiUrl, onToast }) {
           </Button>
           <Button
             variant="ghost" size="sm" aria-label="Edit invoice"
-            onClick={() => setEditing({
-              ...row,
-              items: (row.items || []).map((i) => ({ ...i, qty: i.qty ?? '', rate: i.rate ?? '' })),
-            })}
+            onClick={() => editRow(row)}
           >
             <FiEdit2 />
           </Button>
@@ -195,6 +276,29 @@ export default function InvoiceManager({ apiUrl, onToast }) {
 
             {editing ? (
               <div className="inv-form">
+                <Field>
+                  <FieldLabel>From logged shipment</FieldLabel>
+                  <FieldControl>
+                    <Combobox
+                      aria-label="From logged shipment"
+                      value={shipmentId}
+                      onValueChange={pickShipment}
+                      options={shipmentOptions}
+                      placeholder="Pick a shipment to fill in the client details"
+                      searchPlaceholder="Search by client or B/L no..."
+                      emptyMessage="No logged shipments yet."
+                      clearable
+                    />
+                  </FieldControl>
+                  <FieldDescription>
+                    {pickedShipment?.invoice_no
+                      ? `Heads up: this B/L is already on invoice ${pickedShipment.invoice_no}.`
+                      : pickedShipment && !pickedShipment.client_phone
+                        ? 'No phone or address on file for this client. Link the shipment to a customer, or type them below.'
+                        : 'Fills in the client name, phone, address and B/L no. You can still edit everything.'}
+                  </FieldDescription>
+                </Field>
+
                 <div className="inv-grid">
                   <Field><FieldLabel>Invoice #</FieldLabel><FieldControl>
                     <Input value={editing.invoice_no} onChange={setField('invoice_no')} placeholder="SIDMANFCL003" />

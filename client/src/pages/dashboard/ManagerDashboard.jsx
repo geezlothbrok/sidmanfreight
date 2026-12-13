@@ -307,7 +307,10 @@ function ManagerDashboardInner() {
       }
     } catch (err) {
       console.error("Error pulling manager metrics:", err);
-      setError('Failed to load dashboard statistics. Please refresh.');
+      // fetch() only throws when no readable reply came back: offline, or the
+      // host answered with a page instead of the API (e.g. a Vercel security
+      // checkpoint, which carries no CORS headers).
+      setError('Could not reach the server. Check your internet connection and refresh the page.');
       setStatsLoading(false);
     }
   }, [activeTab, setError]);

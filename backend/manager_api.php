@@ -405,6 +405,33 @@ if ($method === 'GET') {
             $max = (int)$stmt->fetchColumn();
             echo json_encode(["success" => true, "invoice_no" => $prefix . str_pad((string)($max + 1), 3, '0', STR_PAD_LEFT)]);
         }
+        elseif ($action === 'get_invoice_shipments') {
+            // Logged shipments to start an invoice from, so the manager picks one
+            // instead of retyping the client's details. Phone and address come
+            // from the linked customer; shipments logged without a customer link
+            // fall back to a customer with the same name. invoice_no flags a
+            // shipment whose B/L number is already on an invoice.
+            require_manager_email();
+            $stmt = $conn->query(
+                'SELECT sh.id, sh."containerNo", sh."clientName", sh.origin, sh.destination,
+                        sh.regime, sh.consignment_type, sh.status, sh.approved, sh."timestamp",
+                        c.phone AS client_phone, c.location AS client_location,
+                        (SELECT inv.invoice_no FROM invoices inv
+                          WHERE inv.bl_no IS NOT NULL
+                            AND LOWER(TRIM(inv.bl_no)) = LOWER(TRIM(sh."containerNo"))
+                          ORDER BY inv.id DESC LIMIT 1) AS invoice_no
+                   FROM shipments sh
+                   LEFT JOIN LATERAL (
+                        SELECT cu.phone, cu.location FROM customers cu
+                         WHERE cu.id = sh.customer_id
+                            OR (sh.customer_id IS NULL AND LOWER(TRIM(cu.name)) = LOWER(TRIM(sh."clientName")))
+                         ORDER BY (cu.id = sh.customer_id) DESC NULLS LAST, cu.id DESC
+                         LIMIT 1
+                   ) c ON TRUE
+                  ORDER BY sh.id DESC'
+            );
+            echo json_encode($stmt->fetchAll(PDO::FETCH_ASSOC));
+        }
         elseif ($action === 'get_invoices') {
             require_manager_email();
             $stmt = $conn->prepare('SELECT * FROM invoices ORDER BY created_at DESC');
