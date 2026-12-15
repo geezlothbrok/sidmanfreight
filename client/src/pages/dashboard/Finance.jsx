@@ -40,7 +40,7 @@ const transactionFormSchema = z.object({
   reference_no: z.string().trim().min(1, 'Invoice/Receipt number is required'),
   bill_of_lading: z.string().trim().optional(),
   identification_no: z.string().trim().optional(),
-  amount: z.coerce.number({ invalid_type_error: 'Enter a valid amount' }).positive('Amount must be greater than 0'),
+  amount: z.coerce.number({ error: 'Enter a valid amount' }).positive('Amount must be greater than 0'),
 });
 
 function sortRows(rows, sort, accessors) {

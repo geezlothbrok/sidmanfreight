@@ -85,7 +85,7 @@ const employeeFormSchema = z.object({
   email: z.string().trim().min(1, 'Email is required').email('Enter a valid email address'),
   phone: z.string().trim().min(1, 'Phone number is required'),
   role: z.string().trim().min(1, 'Role is required'),
-  base_salary: z.coerce.number({ invalid_type_error: 'Enter a valid amount' }).min(0, 'Salary must be 0 or more'),
+  base_salary: z.coerce.number({ error: 'Enter a valid amount' }).min(0, 'Salary must be 0 or more'),
   // Optional: only set when the manager is resetting this employee's password.
   password: z.string().trim().refine(v => v === '' || v.length >= 6, 'Password must be at least 6 characters').optional(),
 });
@@ -96,7 +96,7 @@ const transactionFormSchema = z.object({
   reference_no: z.string().trim().min(1, 'Invoice/Receipt number is required'),
   bill_of_lading: z.string().trim().optional(),
   identification_no: z.string().trim().optional(),
-  amount: z.coerce.number({ invalid_type_error: 'Enter a valid amount' }).positive('Amount must be greater than 0'),
+  amount: z.coerce.number({ error: 'Enter a valid amount' }).positive('Amount must be greater than 0'),
 });
 
 const SHIPMENT_STATUS_BADGE = {
