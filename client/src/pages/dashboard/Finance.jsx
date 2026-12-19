@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getCurrentUser, serverLogout, displayNameFromEmail, initialsFromEmail } from '../../utils/auth';
-import { authFetch } from '../../utils/authFetch';
+import { authFetch, fetchList, postForm } from '../../utils/authFetch';
 import ProfileMenu from './components/ProfileMenu';
 import { SHIPMENT_COLUMNS, TRANSACTION_COLUMNS, printReport } from '../../utils/reportExport';
 import { useForm } from 'react-hook-form';
@@ -23,7 +23,7 @@ import '@rfdtech/components/style.css';
 import portalLogo from '../../assets/images/logo-trimmed.jpg';
 import './Finance.css';
 
-const API_URL = import.meta.env.VITE_API_URL || (window.location.hostname === 'localhost' ? '/backend/manager_api.php' : 'https://api.sidmanfreightconsult.com/manager_api.php');
+const API_URL = import.meta.env.VITE_API_URL || (window.location.hostname === 'localhost' ? '/backend/manager_api.php' : '/manager_api.php');
 // Who may open this screen. The backend returns `role` on login and
 // require_finance_email() accepts either role server-side, so the manager keeps
 // full access here. Addresses are deployment config and are never hardcoded.
@@ -137,23 +137,19 @@ function FinanceInner() {
 
   const fetchLedgerData = useCallback(async () => {
     try {
-      const res = await authFetch(`${API_URL}?action=get_transactions`);
-      const data = await res.json();
-      if (Array.isArray(data)) setTransactions(data);
+      setTransactions(await fetchList(`${API_URL}?action=get_transactions`));
     } catch (err) {
       console.error("Ledger communication breakdown:", err);
-      setError('Failed to load ledger data. Please refresh.');
+      setError(err.message);
     }
   }, [setError]);
 
   const fetchShipments = useCallback(async () => {
     try {
-      const res = await authFetch(`${API_URL}?action=get_all_shipments`);
-      const data = await res.json();
-      if (Array.isArray(data)) setShipments(data);
+      setShipments(await fetchList(`${API_URL}?action=get_all_shipments`));
     } catch (err) {
       console.error("Shipment feed communication breakdown:", err);
-      setError('Failed to load shipment feed. Please refresh.');
+      setError(err.message);
     }
   }, [setError]);
 
@@ -221,23 +217,21 @@ function FinanceInner() {
   };
 
   const handleSaveTransactionEdit = async (values) => {
-    const fd = new FormData();
-    fd.append('transaction_id', editingTransaction.id);
-    fd.append('category', values.category.trim());
-    fd.append('reference_no', values.reference_no.trim().toUpperCase());
-    fd.append('bill_of_lading', (values.bill_of_lading || '').trim().toUpperCase());
-    fd.append('identification_no', (values.identification_no || '').trim().toUpperCase());
-    fd.append('amount', values.amount);
-    fd.append('type', values.type);
-
-    const res = await authFetch(`${API_URL}?action=update_transaction`, { method: 'POST', body: fd });
-    const data = await res.json();
-    if (data.success) {
+    try {
+      const data = await postForm(`${API_URL}?action=update_transaction`, {
+        transaction_id: editingTransaction.id,
+        category: values.category.trim(),
+        reference_no: values.reference_no.trim().toUpperCase(),
+        bill_of_lading: (values.bill_of_lading || '').trim().toUpperCase(),
+        identification_no: (values.identification_no || '').trim().toUpperCase(),
+        amount: values.amount,
+        type: values.type,
+      });
       setMessage(data.message);
       setEditingTransaction(null);
       fetchLedgerData();
-    } else {
-      setError(data.error || 'Failed to update financial item statement record.');
+    } catch (err) {
+      setError(err.message);
     }
   };
 
@@ -246,16 +240,13 @@ function FinanceInner() {
       'Delete ledger entry?',
       'Are you sure you want to completely delete this entry from the ledger? This will alter balance totals and cannot be undone.',
       async () => {
-        const fd = new FormData();
-        fd.append('transaction_id', id);
-        const res = await authFetch(`${API_URL}?action=delete_transaction`, { method: 'POST', body: fd });
-        const data = await res.json();
-        if (data.success) {
+        try {
+          const data = await postForm(`${API_URL}?action=delete_transaction`, { transaction_id: id });
           setMessage(data.message);
-          fetchLedgerData();
-        } else {
-          setError(data.error || 'Failed to remove transaction registry entry.');
+        } catch (err) {
+          setError(err.message);
         }
+        fetchLedgerData();
       }
     );
   };

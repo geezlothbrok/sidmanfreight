@@ -7,7 +7,8 @@ import {
   Dialog, DialogPortal, DialogOverlay, DialogContent, DialogTitle, DialogDescription,
 } from '@rfdtech/components';
 
-import { authFetch } from '../../../utils/authFetch';
+import { fetchList, postForm } from '../../../utils/authFetch';
+import ConfirmDelete from './ConfirmDelete';
 
 /**
  * Customer records feeding the demographic breakdowns in the quarterly report.
@@ -34,16 +35,17 @@ export default function CustomerManager({ apiUrl, canDelete, onToast }) {
   const [editing, setEditing] = useState(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState('');
+  const [deleting, setDeleting] = useState(null);
 
   const table = useTableState({ paramPrefix: 'customers', defaultPageSize: 10 });
 
   const load = useCallback(async () => {
     try {
-      const res = await authFetch(`${apiUrl}?action=get_customers`);
-      const data = await res.json().catch(() => []);
-      setCustomers(Array.isArray(data) ? data : []);
-    } catch {
-      setError('Could not load customers.');
+      setCustomers(await fetchList(`${apiUrl}?action=get_customers`));
+      setLoadError('');
+    } catch (err) {
+      setLoadError(err.message);
     }
   }, [apiUrl]);
 
@@ -52,30 +54,31 @@ export default function CustomerManager({ apiUrl, canDelete, onToast }) {
   const setField = (k) => (e) =>
     setEditing((v) => ({ ...v, [k]: e?.target ? e.target.value : e }));
 
+  const openForm = (draft) => { setError(''); setEditing(draft); };
+
   const save = async () => {
+    if (!String(editing.name || '').trim()) { setError('Enter the customer name.'); return; }
     setSaving(true); setError('');
     try {
-      const fd = new FormData();
-      Object.entries(editing).forEach(([k, val]) => fd.append(k, val ?? ''));
-      const res = await authFetch(`${apiUrl}?action=save_customer`, { method: 'POST', body: fd });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && data.success) {
-        onToast?.({ title: 'Customer saved', variant: 'success' });
-        setEditing(null);
-        load();
-      } else {
-        setError(data.error || 'Could not save the customer.');
-      }
-    } catch {
-      setError('Could not reach the portal.');
+      await postForm(`${apiUrl}?action=save_customer`, editing);
+      onToast?.({ title: 'Customer saved', variant: 'success' });
+      setEditing(null);
+      load();
+    } catch (err) {
+      setError(err.message);
     }
     setSaving(false);
   };
 
-  const remove = async (row) => {
-    const fd = new FormData();
-    fd.append('id', row.id);
-    await authFetch(`${apiUrl}?action=delete_customer`, { method: 'POST', body: fd }).catch(() => {});
+  const confirmDelete = async () => {
+    const row = deleting;
+    setDeleting(null);
+    try {
+      await postForm(`${apiUrl}?action=delete_customer`, { id: row.id });
+      onToast?.({ title: `${row.name} deleted`, variant: 'success' });
+    } catch (err) {
+      onToast?.({ title: err.message, variant: 'error' });
+    }
     load();
   };
 
@@ -95,11 +98,11 @@ export default function CustomerManager({ apiUrl, canDelete, onToast }) {
     {
       id: 'actions', header: '', cell: ({ row }) => (
         <div className="inv-row-actions">
-          <Button variant="ghost" size="sm" aria-label="Edit customer" onClick={() => setEditing({ ...blank(), ...row })}>
+          <Button variant="ghost" size="sm" aria-label="Edit customer" onClick={() => openForm({ ...blank(), ...Object.fromEntries(Object.entries(row).map(([k, v]) => [k, v ?? ''])) })}>
             <FiEdit2 />
           </Button>
           {canDelete ? (
-            <Button variant="ghost" size="sm" aria-label="Delete customer" onClick={() => remove(row)}>
+            <Button variant="ghost" size="sm" aria-label="Delete customer" onClick={() => setDeleting(row)}>
               <FiTrash2 />
             </Button>
           ) : null}
@@ -120,11 +123,12 @@ export default function CustomerManager({ apiUrl, canDelete, onToast }) {
         <CardHeader>
           <CardTitle>Customer Register</CardTitle>
           <CardActions>
-            <Button variant="primary" size="sm" onClick={() => setEditing(blank())}>
+            <Button variant="primary" size="sm" onClick={() => openForm(blank())}>
               <FiPlus /> New Customer
             </Button>
           </CardActions>
         </CardHeader>
+        {loadError ? <p className="mgr-inline-error rct-load-error">{loadError}</p> : null}
         <Table variant="soft" paramPrefix="customers">
           <TableHeader><TableSearch placeholder="Search customers..." /></TableHeader>
           <TableContent variant="soft" columns={columns} data={paged} rowKey={(r) => r.id} />
@@ -212,6 +216,17 @@ export default function CustomerManager({ apiUrl, canDelete, onToast }) {
           </DialogContent>
         </DialogPortal>
       </Dialog>
+
+      <ConfirmDelete
+        title={deleting ? `Delete ${deleting.name}?` : ''}
+        onConfirm={confirmDelete}
+        onCancel={() => setDeleting(null)}
+      >
+        This permanently removes the customer record
+        {Number(deleting?.shipment_count) > 0
+          ? ` and unlinks it from ${deleting.shipment_count} shipment${Number(deleting.shipment_count) === 1 ? '' : 's'}, which are kept`
+          : ''}. It cannot be undone.
+      </ConfirmDelete>
     </>
   );
 }

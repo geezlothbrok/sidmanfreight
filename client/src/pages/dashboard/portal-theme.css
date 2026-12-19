@@ -203,3 +203,17 @@ tbody tr.row-editable-active {
   background: var(--sidman-error-soft);
   color: #7f1d1d;
 }
+
+/* The component library hides a selectable table's checkboxes until a row is
+   already selected, so nobody could tell that shipments can be ticked to
+   approve, edit or delete them. Keep them visible. */
+.clet-table__content .clet-table__checkbox-cell {
+  width: 40px;
+  min-width: 40px;
+  max-width: 40px;
+  padding-left: 12px;
+}
+.clet-table__content .clet-table__checkbox-cell > * { opacity: 1; }
+
+/* Account name on the navy header: the default text colour is near-black. */
+.clet-app-header.clet-app-header--primary .clet-app-header__user-name { color: #fff; }

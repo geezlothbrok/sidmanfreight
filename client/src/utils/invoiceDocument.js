@@ -7,6 +7,7 @@
 //   VAT applies to SUB TOTAL 2 (contract service charges) only.
 
 import logoUrl from '../assets/images/logo-trimmed.jpg';
+import { amountOrZero } from './amount';
 
 export const COMPANY = {
   name: 'Sidman Freight Consult Ltd',
@@ -37,10 +38,7 @@ export const SECTION_LABELS = {
   2: 'CONTRACT SERVICE CHARGES',
 };
 
-const num = (v) => {
-  const n = Number(v);
-  return Number.isFinite(n) ? n : 0;
-};
+const num = amountOrZero;
 
 /** Same rule as invoice_totals() in manager_api.php. */
 export function computeTotals(items, vatRate = 20, deposit = 0) {

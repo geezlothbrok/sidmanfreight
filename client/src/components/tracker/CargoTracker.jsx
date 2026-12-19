@@ -4,7 +4,7 @@ import './CargoTracker.css';
 
 // Public tracking endpoint (no auth). Same relative path as the rest of the
 // API, so it works via the dev proxy and same-origin in production.
-const API_URL = import.meta.env.VITE_API_URL || (window.location.hostname === 'localhost' ? '/backend/manager_api.php' : 'https://api.sidmanfreightconsult.com/manager_api.php');
+const API_URL = import.meta.env.VITE_API_URL || (window.location.hostname === 'localhost' ? '/backend/manager_api.php' : '/manager_api.php');
 
 // Maps a shipment status to a colour class for the status pill.
 function statusClass(status) {

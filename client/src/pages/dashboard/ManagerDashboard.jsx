@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getCurrentUser, serverLogout, displayNameFromEmail, initialsFromEmail } from '../../utils/auth';
-import { authFetch } from '../../utils/authFetch';
+import { authFetch, fetchList, postForm } from '../../utils/authFetch';
+import { REGIMES, CONSIGNMENT_TYPES } from './shipmentOptions';
 import ProfileMenu from './components/ProfileMenu';
 import InvoiceManager from './components/InvoiceManager';
 import ReceiptManager from './components/ReceiptManager';
@@ -22,7 +23,7 @@ import {
   Dialog, DialogPortal, DialogOverlay, DialogContent, DialogTitle, DialogDescription,
   Popover, PopoverTrigger, PopoverContent, PopoverClose,
   AppSwitcher,
-  Form, FormField, Field, FieldLabel, FieldControl, FieldError, Input, Textarea, Dropdown, UploadField,
+  Form, FormField, Field, FieldLabel, FieldControl, FieldError, Input, Textarea, Dropdown, Combobox, UploadField,
 } from '@rfdtech/components';
 import '@rfdtech/components/style.css';
 import IncomeExpenseChart from './components/IncomeExpenseChart';
@@ -138,6 +139,9 @@ const shipmentFormSchema = z.object({
   status: z.string().trim().min(1, 'Status is required'),
   origin: z.string().trim().optional(),
   destination: z.string().trim().optional(),
+  regime: z.string().optional(),
+  consignmentType: z.string().optional(),
+  customerId: z.string().optional(),
   notes: z.string().trim().optional(),
 });
 
@@ -176,7 +180,7 @@ const AUDIT_ACCESSORS = {
   actor: (a) => a.actor_email || '',
 };
 
-const API_URL = import.meta.env.VITE_API_URL || (window.location.hostname === 'localhost' ? '/backend/manager_api.php' : 'https://api.sidmanfreightconsult.com/manager_api.php');
+const API_URL = import.meta.env.VITE_API_URL || (window.location.hostname === 'localhost' ? '/backend/manager_api.php' : '/manager_api.php');
 // The manager's identity comes from the session, not a constant. The backend
 // decides who the manager is (MANAGER_EMAIL in the environment) and returns
 // role on login; hardcoding an address here meant that changing the deployed
@@ -192,9 +196,10 @@ function ManagerDashboardInner() {
   const [selectedShipmentIds, setSelectedShipmentIds] = useState(new Set());
   const [editingShipment, setEditingShipment] = useState(null);
   const [editShipFiles, setEditShipFiles] = useState(null);
+  const [customers, setCustomers] = useState([]);
   const editShipmentForm = useForm({
     resolver: zodResolver(shipmentFormSchema),
-    defaultValues: { containerNo: '', clientName: '', status: 'Pending Customs Review', origin: '', destination: '', notes: '' },
+    defaultValues: { containerNo: '', clientName: '', status: 'Pending Customs Review', origin: '', destination: '', regime: '', consignmentType: '', customerId: '', notes: '' },
   });
 
   const [stats, setStats] = useState({ total_shipments: 0, total_employees: 0, net_profit: 0, total_shipments_today: 0, net_profit_today: 0, total_expenses: 0, total_expenses_today: 0 });
@@ -289,28 +294,22 @@ function ManagerDashboardInner() {
       setStatsLoading(false);
 
       if (activeTab === 'overview') {
-        const resShipments = await authFetch(`${API_URL}?action=get_all_shipments`);
-        const dataShipments = await resShipments.json();
-        if (Array.isArray(dataShipments)) setAllShipments(dataShipments);
+        setAllShipments(await fetchList(`${API_URL}?action=get_all_shipments`));
       } else if (activeTab === 'employees' || activeTab === 'payroll') {
-        const res = await authFetch(`${API_URL}?action=get_employees`);
-        const data = await res.json();
-        if (Array.isArray(data)) setEmployees(data);
+        setEmployees(await fetchList(`${API_URL}?action=get_employees`));
       } else if (activeTab === 'financials') {
-        const res = await authFetch(`${API_URL}?action=get_transactions`);
-        const data = await res.json();
-        if (Array.isArray(data)) setTransactions(data);
+        setTransactions(await fetchList(`${API_URL}?action=get_transactions`));
       } else if (activeTab === 'audit') {
-        const res = await authFetch(`${API_URL}?action=get_audit_log`);
-        const data = await res.json();
-        if (Array.isArray(data)) setAuditLog(data);
+        setAuditLog(await fetchList(`${API_URL}?action=get_audit_log`));
       }
     } catch (err) {
       console.error("Error pulling manager metrics:", err);
       // fetch() only throws when no readable reply came back: offline, or the
       // host answered with a page instead of the API (e.g. a Vercel security
       // checkpoint, which carries no CORS headers).
-      setError('Could not reach the server. Check your internet connection and refresh the page.');
+      setError(err instanceof TypeError || err instanceof SyntaxError
+        ? 'Could not reach the server. Check your internet connection and refresh the page.'
+        : err.message);
       setStatsLoading(false);
     }
   }, [activeTab, setError]);
@@ -362,34 +361,33 @@ function ManagerDashboardInner() {
     );
   };
 
-  const handleBulkApproveShipments = async (ids) => {
-    try {
-      await Promise.all(Array.from(ids).map((id) => {
-        const fd = new FormData(); fd.append('shipment_id', id);
-        return authFetch(`${API_URL}?action=approve_shipment`, { method: 'POST', body: fd });
-      }));
-      setSelectedShipmentIds(new Set());
-      setMessage(`${ids.size} shipment${ids.size === 1 ? '' : 's'} approved.`);
-      fetchData();
-    } catch (err) {
-      console.error('approve_shipment failed:', err);
-      setError('Could not reach the server to approve. Please try again in a moment.');
+  // One at a time, counting what the server actually confirmed. Anything that
+  // failed stays selected, so it can be retried.
+  const runOnShipments = async (action, ids, doneWord) => {
+    const failed = new Set();
+    let reason = '';
+    for (const id of ids) {
+      try {
+        await postForm(`${API_URL}?action=${action}`, { shipment_id: id });
+      } catch (err) {
+        failed.add(id);
+        reason = err.message;
+      }
     }
+    const done = ids.size - failed.size;
+    if (done > 0) setMessage(`${done} shipment${done === 1 ? '' : 's'} ${doneWord}.`);
+    if (failed.size > 0) setError(`${failed.size} shipment${failed.size === 1 ? ' was' : 's were'} not ${doneWord}: ${reason}`);
+    setSelectedShipmentIds(failed);
+    fetchData();
   };
+
+  const handleBulkApproveShipments = (ids) => runOnShipments('approve_shipment', ids, 'approved');
 
   const handleBulkDeleteShipments = (ids) => {
     confirmAction(
       'Delete shipments?',
-      `Are you sure you want to completely drop ${ids.size} entry card file(s)? This cannot be undone.`,
-      async () => {
-        await Promise.all(Array.from(ids).map((id) => {
-          const fd = new FormData(); fd.append('shipment_id', id);
-          return authFetch(`${API_URL}?action=delete_shipment`, { method: 'POST', body: fd });
-        }));
-        setSelectedShipmentIds(new Set());
-        setMessage(`${ids.size} shipment${ids.size === 1 ? '' : 's'} deleted.`);
-        fetchData();
-      }
+      `This permanently deletes ${ids.size} shipment${ids.size === 1 ? '' : 's'} and any attached documents. It cannot be undone.`,
+      () => runOnShipments('delete_shipment', ids, 'deleted')
     );
   };
 
@@ -408,8 +406,12 @@ function ManagerDashboardInner() {
       status: shipment.status || 'Pending Customs Review',
       origin: shipment.origin || '',
       destination: shipment.destination || '',
+      regime: shipment.regime || '',
+      consignmentType: shipment.consignment_type || '',
+      customerId: shipment.customer_id ? String(shipment.customer_id) : '',
       notes: shipment.notes || '',
     });
+    fetchList(`${API_URL}?action=get_customers`).then(setCustomers).catch(() => {});
     setEditShipFiles(null);
     setEditingShipment(shipment);
   };
@@ -422,6 +424,9 @@ function ManagerDashboardInner() {
     fd.append('status', values.status);
     fd.append('origin', values.origin || '');
     fd.append('destination', values.destination || '');
+    fd.append('regime', values.regime || '');
+    fd.append('consignment_type', values.consignmentType || '');
+    fd.append('customer_id', values.customerId || '');
     fd.append('notes', values.notes || '');
     // Append any newly-added documents to the shipment's manifest.
     const editFilesArray = Array.isArray(editShipFiles) ? editShipFiles : (editShipFiles ? [editShipFiles] : []);
@@ -919,11 +924,11 @@ function ManagerDashboardInner() {
 
   const netProfitValue = parseFloat(stats.net_profit);
   const netProfitIsNegative = !isNaN(netProfitValue) && netProfitValue < 0;
-  const netProfitFormatted = `GH₵${!isNaN(netProfitValue) ? Math.abs(netProfitValue).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '0.00'}`;
+  const netProfitFormatted = `${netProfitIsNegative ? '-' : ''}GH₵${!isNaN(netProfitValue) ? Math.abs(netProfitValue).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '0.00'}`;
 
   const netProfitTodayValue = parseFloat(stats.net_profit_today);
   const netProfitTodayIsNegative = !isNaN(netProfitTodayValue) && netProfitTodayValue < 0;
-  const netProfitTodayFormatted = `GH₵${!isNaN(netProfitTodayValue) ? Math.abs(netProfitTodayValue).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '0.00'}`;
+  const netProfitTodayFormatted = `${netProfitTodayIsNegative ? '-' : ''}GH₵${!isNaN(netProfitTodayValue) ? Math.abs(netProfitTodayValue).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '0.00'}`;
 
   const formatCedis = (v) => `GH₵${(parseFloat(v) || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
@@ -1149,7 +1154,7 @@ function ManagerDashboardInner() {
                     onValueChange={(v) => setEmpRole(v || '')}
                     options={DEPARTMENTS}
                   />
-                  <input type="number" placeholder="Base Salary Monthly (GH₵)" value={empSalary} onChange={e => setEmpSalary(e.target.value)} required />
+                  <input type="number" step="0.01" min="0" placeholder="Base Salary Monthly (GH₵)" value={empSalary} onChange={e => setEmpSalary(e.target.value)} required />
                   <input type="password" placeholder="Set Login Password (min. 6 characters)" value={empPassword} onChange={e => setEmpPassword(e.target.value)} minLength={6} required />
                   <Button type="submit" variant="primary">Add New Employee</Button>
                 </form>
@@ -1461,6 +1466,52 @@ function ManagerDashboardInner() {
                         </Field>
                       )}
                     />
+                    <FormField
+                      control={editShipmentForm.control}
+                      name="customerId"
+                      render={({ field }) => (
+                        <Field>
+                          <FieldLabel>Customer record (optional)</FieldLabel>
+                          <FieldControl>
+                            <Combobox
+                              aria-label="Customer record"
+                              value={field.value || ''}
+                              onValueChange={(v) => field.onChange(v ?? '')}
+                              options={customers.map((c) => ({ value: String(c.id), label: c.name }))}
+                              placeholder="Link to a customer"
+                              searchPlaceholder="Search customers..."
+                              emptyMessage="No customer records yet."
+                              clearable
+                            />
+                          </FieldControl>
+                        </Field>
+                      )}
+                    />
+                    {[
+                      ['regime', 'Regime', REGIMES],
+                      ['consignmentType', 'Consignment type', CONSIGNMENT_TYPES],
+                    ].map(([name, label, list]) => (
+                      <FormField
+                        key={name}
+                        control={editShipmentForm.control}
+                        name={name}
+                        render={({ field }) => (
+                          <Field>
+                            <FieldLabel>{label}</FieldLabel>
+                            <FieldControl>
+                              <Dropdown
+                                aria-label={label}
+                                value={field.value || ''}
+                                onValueChange={(v) => field.onChange(v ?? '')}
+                                placeholder="Not recorded"
+                                options={list.map((v) => ({ value: v, label: v }))}
+                                clearable
+                              />
+                            </FieldControl>
+                          </Field>
+                        )}
+                      />
+                    ))}
                     <FormField
                       control={editShipmentForm.control}
                       name="notes"

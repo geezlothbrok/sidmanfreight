@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getCurrentUser, serverLogout, displayNameFromEmail, initialsFromEmail } from '../../utils/auth';
-import { authFetch } from '../../utils/authFetch';
+import { authFetch, fetchList } from '../../utils/authFetch';
+import { REGIMES, CONSIGNMENT_TYPES } from './shipmentOptions';
 import ProfileMenu from './components/ProfileMenu';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -11,7 +12,7 @@ import {
   ThemeProvider, AppLayout, AppHeader, AppHeaderActions, AppBody,
   MetricCard, Card, CardHeader, CardTitle, CardActions, Badge, Tooltip, Dropdown, Combobox, Button,
   Table, TableHeader, TableSearch, TableContent, TableFooter, TablePagination, useTableState,
-  Form, FormField, Field, FieldLabel, FieldControl, FieldError, Input, Textarea, UploadField,
+  Form, FormField, Field, FieldLabel, FieldControl, FieldDescription, FieldError, Input, Textarea, UploadField,
   Dialog, DialogPortal, DialogOverlay, DialogContent, DialogTitle, DialogDescription,
   Popover, PopoverTrigger, PopoverContent,
   ToastProvider, Toaster, useToast,
@@ -44,11 +45,6 @@ const SHIPMENT_STATUS_BADGE = {
   'Delivered': 'success',
   'Approved by Manager': 'success',
 };
-
-// Must match the CHECK constraints on shipments.regime / consignment_type
-// (backend/schema.sql) and the allow-lists in backend/api.php.
-const REGIMES = ['Import', 'Export', 'Warehousing', 'Transit', 'Freezones'];
-const CONSIGNMENT_TYPES = ['Vehicles', 'General Goods'];
 
 const SHIPMENT_STATUS_OPTIONS = [
   { value: 'Manifest Received', label: 'Manifest Received' },
@@ -105,7 +101,7 @@ const SHIPMENT_ACCESSORS = {
   client: (s) => s.clientName || s.client_name || '',
 };
 
-const API_URL = import.meta.env.VITE_API_URL || (window.location.hostname === 'localhost' ? '/backend/manager_api.php' : 'https://api.sidmanfreightconsult.com/manager_api.php');
+const API_URL = import.meta.env.VITE_API_URL || (window.location.hostname === 'localhost' ? '/backend/manager_api.php' : '/manager_api.php');
 
 function DashboardInner() {
   const navigate = useNavigate();
@@ -162,15 +158,12 @@ function DashboardInner() {
       const url = targetEmail
         ? `${API_URL}?action=get_my_shipments&agent_email=${encodeURIComponent(targetEmail)}`
         : `${API_URL}?action=get_all_shipments`;
-      const res = await authFetch(url);
-      const data = await res.json();
-      if (Array.isArray(data)) {
-        setMyShipments(data);
-      }
+      setMyShipments(await fetchList(url));
     } catch (err) {
       console.error("Error fetching manifest streams:", err);
+      setError(err.message);
     }
-  }, []);
+  }, [setError]);
 
   useEffect(() => {
     if (!checkingAuth) {
@@ -178,17 +171,18 @@ function DashboardInner() {
     }
   }, [checkingAuth, viewingAgentEmail, fetchAgentShipments]);
 
+  // Customer records for the "Customer record" picker, which every role sees.
+  // Failure is non-fatal: the field shows an empty list.
+  useEffect(() => {
+    if (checkingAuth) return;
+    fetchList(`${API_URL}?action=get_customers`).then(setCustomers).catch(() => {});
+  }, [checkingAuth]);
+
   // Manager-only: pull the roster of field agents to populate the "Viewing as" picker.
   useEffect(() => {
     if (checkingAuth || !isManager) return;
     (async () => {
       try {
-        // Customer records power the picker below; failure is non-fatal, the
-        // field simply shows an empty list.
-        authFetch(`${API_URL}?action=get_customers`)
-          .then((r) => r.json())
-          .then((d) => setCustomers(Array.isArray(d) ? d : []))
-          .catch(() => {});
         const res = await authFetch(`${API_URL}?action=get_employees`);
         const data = await res.json();
         if (Array.isArray(data)) {
@@ -237,7 +231,7 @@ function DashboardInner() {
           data = JSON.parse(text);
         } catch (e) {
           console.error('Non-JSON response from API:', text);
-          setError(text || 'Unexpected server response from backend.');
+          setError(`Could not save the shipment (error ${res.status}). Please try again in a moment.`);
           return;
         }
       }
@@ -561,9 +555,9 @@ function DashboardInner() {
                           clearable
                         />
                       </FieldControl>
-                      <FieldError>
+                      <FieldDescription>
                         Linking a customer feeds the demographic breakdowns in the quarterly report.
-                      </FieldError>
+                      </FieldDescription>
                     </Field>
                   )}
                 />

@@ -40,6 +40,84 @@ function invoice_totals(array $items, float $vatRate, float $deposit): array {
 $method = $_SERVER['REQUEST_METHOD'];
 $action = $_GET['action'] ?? '';
 
+/** Ends the request with an error the portal can show as-is. */
+function api_fail(int $httpCode, string $message): void {
+    http_response_code($httpCode);
+    echo json_encode(["error" => $message]);
+    exit();
+}
+
+/**
+ * Reads a money/quantity field the way people type it: "5,000", "GH₵ 1 250.50".
+ * A plain (float) cast turns "5,000" into 5 and saves it without a word, so
+ * anything that still isn't a number is refused rather than guessed at.
+ */
+function read_amount($raw, string $label): float {
+    $clean = preg_replace('/GHS|GHC|GH₵|₵|[,\s]/iu', '', (string)$raw);
+    if ($clean === '') { return 0.0; }
+    if (!is_numeric($clean)) { api_fail(400, "$label must be a number. \"" . trim((string)$raw) . "\" is not."); }
+    return (float)$clean;
+}
+
+/** A sentence for the user. The technical detail goes to the server log only. */
+function db_error_message(Throwable $e): string {
+    error_log('[sidman-api] ' . ($_GET['action'] ?? '') . ': ' . $e->getMessage());
+    switch ((string)$e->getCode()) {
+        case '22001': return 'One of the fields is too long. Please shorten it and try again.';
+        case '22003': return 'One of the amounts is too large to save. Please check the figures.';
+        case '22007':
+        case '22008': return 'One of the dates is not valid. Please check it and try again.';
+        case '23503': return 'A linked record no longer exists. Refresh the page and try again.';
+        case '23505': return 'A record with these details already exists.';
+    }
+    return 'The server could not complete this, so nothing was saved. Please try again, and tell the administrator if it keeps happening.';
+}
+
+/**
+ * The report classification on a shipment. Reads only the fields that were
+ * sent, so a caller that doesn't know about them never blanks them.
+ */
+function read_shipment_classification($conn): array {
+    $out = [];
+    $lists = [
+        'regime'           => ['Import', 'Export', 'Warehousing', 'Transit', 'Freezones'],
+        'consignment_type' => ['Vehicles', 'General Goods'],
+    ];
+    foreach ($lists as $field => $allowed) {
+        if (!isset($_POST[$field])) { continue; }
+        $v = trim($_POST[$field]);
+        if ($v !== '' && !in_array($v, $allowed, true)) { api_fail(400, "Unrecognised $field: \"$v\"."); }
+        $out[$field] = $v === '' ? null : $v;
+    }
+    if (isset($_POST['customer_id'])) {
+        $cid = (int)$_POST['customer_id'];
+        if ($cid > 0) {
+            $st = $conn->prepare('SELECT 1 FROM customers WHERE id = :i');
+            $st->execute([':i' => $cid]);
+            if (!$st->fetchColumn()) { api_fail(400, 'That customer record no longer exists. Pick another or clear it.'); }
+        }
+        $out['customer_id'] = $cid > 0 ? $cid : null;
+    }
+    return $out;
+}
+
+/** An income row created by a Paid invoice is owned by that invoice. */
+function refuse_if_invoice_entry($conn, int $txId): void {
+    $st = $conn->prepare('SELECT i.invoice_no FROM transactions t JOIN invoices i ON i.id = t.invoice_id WHERE t.id = :i');
+    $st->execute([':i' => $txId]);
+    $no = $st->fetchColumn();
+    if ($no) {
+        api_fail(409, "This entry comes from invoice $no, so it can only be changed there. Edit the invoice, or set it back to Issued to remove this income.");
+    }
+}
+
+// PHP drops the whole form when a request is over post_max_size, which used to
+// surface as "Mandatory identification fields missing". Say what happened.
+if ($method === 'POST' && empty($_POST) && empty($_FILES)
+    && (int)($_SERVER['CONTENT_LENGTH'] ?? 0) > ini_parse_quantity(ini_get('post_max_size'))) {
+    api_fail(413, 'The attached files are too large to send together. Attach fewer files, each under 8 MB.');
+}
+
 /**
  * Reads an <input type=file multiple> field ($_FILES[$field]) into an array of
  * ['name','mime','size','data'(base64)] rows ready to insert into a *_files
@@ -55,11 +133,13 @@ function read_uploaded_files($field) {
     for ($i = 0; $i < $n; $i++) {
         $err = $_FILES[$field]['error'][$i];
         if ($err === UPLOAD_ERR_INI_SIZE || $err === UPLOAD_ERR_FORM_SIZE) {
-            throw new RuntimeException("One of the attached files is too large. Please attach files under 4 MB.");
+            throw new RuntimeException("One of the attached files is too large. Please attach files under 8 MB.");
         }
-        if ($err !== UPLOAD_ERR_OK) continue;   // empty slot
-        $bytes = @file_get_contents($_FILES[$field]['tmp_name'][$i]);
-        if ($bytes === false) continue;
+        if ($err === UPLOAD_ERR_NO_FILE) continue;   // empty slot
+        $bytes = $err === UPLOAD_ERR_OK ? @file_get_contents($_FILES[$field]['tmp_name'][$i]) : false;
+        if ($bytes === false) {
+            throw new RuntimeException("One of the attached files did not upload properly, so nothing was saved. Please try again.");
+        }
         $name = basename($_FILES[$field]['name'][$i]);
         if ($name === '') $name = 'attachment';
         $out[] = [
@@ -215,7 +295,11 @@ if ($method === 'GET') {
         }
         elseif ($action === 'get_employees') {
             require_manager_email();
-            $stmt = $conn->query("SELECT * FROM employees ORDER BY id DESC");
+            $stmt = $conn->query("SELECT id, name, email, phone, role, base_salary, created_at, portal_access, last_paid_on,
+                                         CASE WHEN status = 'Paid (Current Month)'
+                                               AND (last_paid_on IS NULL OR last_paid_on < date_trunc('month', CURRENT_DATE))
+                                              THEN 'Active' ELSE status END AS status
+                                  FROM employees ORDER BY id DESC");
             echo json_encode($stmt->fetchAll(PDO::FETCH_ASSOC));
         }
         elseif ($action === 'get_transactions') {
@@ -527,7 +611,9 @@ if ($method === 'GET') {
             echo json_encode(["error" => "Unknown GET action: " . $action]);
         }
     } catch(PDOException $e) {
-        echo json_encode(["error" => $e->getMessage()]);
+        $msg = db_error_message($e);
+        http_response_code(500);
+        echo json_encode(["error" => str_replace('complete this, so nothing was saved', 'load this', $msg)]);
     }
 }
 
@@ -673,12 +759,15 @@ if ($method === 'POST') {
                     $vals[':' . $free] = $v === '' ? null : $v;
                 }
 
+                $isNew = $id === 0;
                 if ($id > 0) {
                     $sql = 'UPDATE customers SET name=:name, phone=:phone, email=:email, gender=:gender,
                             marital_status=:marital_status, religion=:religion, nationality=:nationality,
                             occupation=:occupation, location=:location, notes=:notes,
                             updated_by=:by, updated_at=CURRENT_TIMESTAMP WHERE id=:id';
-                    $conn->prepare($sql)->execute($vals + [':by' => $email, ':id' => $id]);
+                    $st = $conn->prepare($sql);
+                    $st->execute($vals + [':by' => $email, ':id' => $id]);
+                    if ($st->rowCount() === 0) { api_fail(404, 'This customer no longer exists. Refresh the page.'); }
                 } else {
                     $sql = 'INSERT INTO customers (name,phone,email,gender,marital_status,religion,
                             nationality,occupation,location,notes,created_by)
@@ -688,15 +777,18 @@ if ($method === 'POST') {
                     $st->execute($vals + [':by' => $email]);
                     $id = (int)$st->fetchColumn();
                 }
-                log_audit_event($conn, $email, $id > 0 ? 'update' : 'create', 'customer', "Saved customer $name");
+                log_audit_event($conn, $email, $isNew ? 'create' : 'update', 'customer', "Saved customer $name");
                 echo json_encode(["success" => true, "id" => $id]);
             }
         }
         elseif ($action === 'delete_customer') {
             $email = require_manager_email();
             $id = (int)($_POST['id'] ?? 0);
-            $conn->prepare('DELETE FROM customers WHERE id = :i')->execute([':i' => $id]);
-            log_audit_event($conn, $email, 'delete', 'customer', "Deleted customer #$id");
+            $st = $conn->prepare('DELETE FROM customers WHERE id = :i RETURNING name');
+            $st->execute([':i' => $id]);
+            $name = $st->fetchColumn();
+            if ($name === false) { api_fail(404, 'This customer was already deleted. Refresh the page.'); }
+            log_audit_event($conn, $email, 'delete', 'customer', "Deleted customer $name");
             echo json_encode(["success" => true]);
         }
         elseif ($action === 'save_invoice') {
@@ -718,6 +810,29 @@ if ($method === 'POST') {
                 http_response_code(400);
                 echo json_encode(["error" => "Line items were malformed."]);
             } else {
+                $status = trim($_POST['status'] ?? 'Draft') ?: 'Draft';
+                if (!in_array($status, ['Draft', 'Issued', 'Paid'], true)) { api_fail(400, "Unrecognised invoice status \"$status\"."); }
+                // Read every figure before writing, so a typo never half-saves.
+                $lines = [];
+                foreach ($items as $it) {
+                    $desc = trim((string)($it['description'] ?? ''));
+                    $q = trim((string)($it['qty'] ?? ''));
+                    $r = trim((string)($it['rate'] ?? ''));
+                    if ($desc === '') {
+                        // A blank template row is fine; a priced one with no
+                        // description would vanish from the total unannounced.
+                        if (read_amount($q, 'Quantity') * read_amount($r, 'Rate') != 0.0) {
+                            api_fail(400, 'One of the charge lines has an amount but no description. Add a description or remove the line.');
+                        }
+                        continue;
+                    }
+                    $lines[] = [
+                        ':s' => (int)($it['section'] ?? 1) === 2 ? 2 : 1,
+                        ':d' => $desc,
+                        ':q' => $q === '' ? null : read_amount($q, "Quantity for $desc"),
+                        ':r' => $r === '' ? null : read_amount($r, "Rate for $desc"),
+                    ];
+                }
                 $fields = [
                     ':no'   => $invoiceNo,
                     ':date' => trim($_POST['invoice_date'] ?? '') ?: date('Y-m-d'),
@@ -728,9 +843,9 @@ if ($method === 'POST') {
                     ':mode' => trim($_POST['mode'] ?? ''),
                     ':bl'   => trim($_POST['bl_no'] ?? ''),
                     ':cons' => trim($_POST['consolidation'] ?? ''),
-                    ':vat'  => (float)($_POST['vat_rate'] ?? 20),
-                    ':dep'  => (float)($_POST['deposit'] ?? 0),
-                    ':st'   => trim($_POST['status'] ?? 'Draft'),
+                    ':vat'  => read_amount($_POST['vat_rate'] ?? 20, 'VAT rate'),
+                    ':dep'  => read_amount($_POST['deposit'] ?? 0, 'Deposit'),
+                    ':st'   => $status,
                     ':notes'=> trim($_POST['notes'] ?? ''),
                 ];
 
@@ -745,6 +860,10 @@ if ($method === 'POST') {
                                 updated_by=:by, updated_at=CURRENT_TIMESTAMP WHERE id=:id';
                         $stmt = $conn->prepare($sql);
                         $stmt->execute($fields + [':by' => $email, ':id' => $id]);
+                        if ($stmt->rowCount() === 0) {
+                            $conn->rollBack();
+                            api_fail(404, 'This invoice no longer exists. Refresh the page.');
+                        }
                     } else {
                         $sql = 'INSERT INTO invoices (invoice_no, invoice_date, client_name, client_address,
                                 client_phone, subject, mode, bl_no, consolidation, vat_rate, deposit, status,
@@ -759,18 +878,8 @@ if ($method === 'POST') {
                     $conn->prepare('DELETE FROM invoice_items WHERE invoice_id = :i')->execute([':i' => $id]);
                     $ins = $conn->prepare('INSERT INTO invoice_items (invoice_id, section, description, qty, rate, sort_order)
                                            VALUES (:i,:s,:d,:q,:r,:o)');
-                    $order = 0;
-                    foreach ($items as $it) {
-                        $desc = trim((string)($it['description'] ?? ''));
-                        if ($desc === '') { continue; }   // skip blank template rows
-                        $ins->execute([
-                            ':i' => $id,
-                            ':s' => (int)($it['section'] ?? 1) === 2 ? 2 : 1,
-                            ':d' => $desc,
-                            ':q' => $it['qty'] === '' || $it['qty'] === null ? null : (float)$it['qty'],
-                            ':r' => $it['rate'] === '' || $it['rate'] === null ? null : (float)$it['rate'],
-                            ':o' => $order++,
-                        ]);
+                    foreach ($lines as $order => $line) {
+                        $ins->execute($line + [':i' => $id, ':o' => $order]);
                     }
 
                     // A Paid invoice is income. Keep exactly one Income row in
@@ -819,7 +928,7 @@ if ($method === 'POST') {
                     http_response_code(400);
                     $msg = strpos($e->getMessage(), 'invoices_invoice_no_key') !== false
                         ? "Invoice number $invoiceNo already exists."
-                        : $e->getMessage();
+                        : db_error_message($e);
                     echo json_encode(["error" => $msg]);
                 }
             }
@@ -827,9 +936,11 @@ if ($method === 'POST') {
         elseif ($action === 'delete_invoice') {
             $email = require_manager_email();
             $id = (int)($_POST['id'] ?? 0);
-            $stmt = $conn->prepare('DELETE FROM invoices WHERE id = :i');
+            $stmt = $conn->prepare('DELETE FROM invoices WHERE id = :i RETURNING invoice_no');
             $stmt->execute([':i' => $id]);
-            log_audit_event($conn, $email, 'delete', 'invoice', "Deleted invoice #$id");
+            $no = $stmt->fetchColumn();
+            if ($no === false) { api_fail(404, 'This invoice was already deleted. Refresh the page.'); }
+            log_audit_event($conn, $email, 'delete', 'invoice', "Deleted invoice $no");
             echo json_encode(["success" => true]);
         }
         elseif ($action === 'save_receipt') {
@@ -840,8 +951,7 @@ if ($method === 'POST') {
             $id        = isset($_POST['id']) && $_POST['id'] !== '' ? (int)$_POST['id'] : 0;
             $receiptNo = trim($_POST['receipt_no'] ?? '');
             $from      = trim($_POST['received_from'] ?? '');
-            $amountRaw = trim((string)($_POST['amount'] ?? ''));
-            $amount    = is_numeric($amountRaw) ? round((float)$amountRaw, 2) : 0.0;
+            $amount    = round(read_amount($_POST['amount'] ?? '', 'Amount'), 2);
             $methods   = ['Cash', 'Bank Transfer', 'Mobile Money', 'Cheque'];
             $methodIn  = trim($_POST['payment_method'] ?? '');
             $payMethod = in_array($methodIn, $methods, true) ? $methodIn : 'Cash';
@@ -876,6 +986,7 @@ if ($method === 'POST') {
                              WHERE id=:id'
                         );
                         $stmt->execute($fields + [':by' => $email, ':id' => $id]);
+                        if ($stmt->rowCount() === 0) { api_fail(404, 'This receipt no longer exists. Refresh the page.'); }
                         $event = 'update';
                     } else {
                         $stmt = $conn->prepare(
@@ -898,7 +1009,7 @@ if ($method === 'POST') {
                     } elseif (strpos($m, 'receipts_invoice_id_fkey') !== false) {
                         $msg = "The linked invoice no longer exists. Pick another or clear the link.";
                     } else {
-                        $msg = $m;
+                        $msg = db_error_message($e);
                     }
                     echo json_encode(["error" => $msg]);
                 }
@@ -910,7 +1021,8 @@ if ($method === 'POST') {
             $stmt = $conn->prepare('DELETE FROM receipts WHERE id = :i RETURNING receipt_no');
             $stmt->execute([':i' => $id]);
             $no = $stmt->fetchColumn();
-            log_audit_event($conn, $email, 'delete', 'receipt', 'Deleted receipt ' . ($no ?: "#$id"));
+            if ($no === false) { api_fail(404, 'This receipt was already deleted. Refresh the page.'); }
+            log_audit_event($conn, $email, 'delete', 'receipt', "Deleted receipt $no");
             echo json_encode(["success" => true]);
         }
         elseif ($action === 'update_my_profile') {
@@ -1004,7 +1116,8 @@ if ($method === 'POST') {
             $email = trim(strtolower($_POST['email'] ?? ''));
             $phone = trim($_POST['phone'] ?? '');
             $role = trim($_POST['role'] ?? 'Agent');
-            $salary = (float)($_POST['base_salary'] ?? 0.00);
+            $salary = read_amount($_POST['base_salary'] ?? 0, 'Base salary');
+            if ($salary < 0) { api_fail(400, 'Base salary cannot be negative.'); }
             $password = (string)($_POST['password'] ?? '');
 
             if (empty($name) || empty($email) || empty($password)) {
@@ -1049,7 +1162,8 @@ if ($method === 'POST') {
         elseif ($action === 'add_transaction') {
             $actorEmail = require_finance_email();
             $type = $_POST['type'] ?? 'Income';
-            $amount = (float)($_POST['amount'] ?? 0);
+            if (!in_array($type, ['Income', 'Expense'], true)) { api_fail(400, 'Choose whether this is income or an expense.'); }
+            $amount = read_amount($_POST['amount'] ?? 0, 'Amount');
             $category = trim($_POST['category'] ?? 'Miscellaneous');
             $reference_no = trim($_POST['reference_no'] ?? '');   // "Invoice/Receipt Number"
             $bill_of_lading = trim($_POST['bill_of_lading'] ?? '');
@@ -1067,29 +1181,10 @@ if ($method === 'POST') {
             // ephemeral filesystem, so move_uploaded_file() silently loses every
             // attachment. Base64 keeps the payload safe through PDO's emulated
             // prepares.
-            $pendingFiles = [];
-            if (isset($_FILES['files']) && is_array($_FILES['files']['name'])) {
-                $totalFilesCount = count($_FILES['files']['name']);
-                for ($i = 0; $i < $totalFilesCount; $i++) {
-                    $err = $_FILES['files']['error'][$i];
-                    if ($err === UPLOAD_ERR_INI_SIZE || $err === UPLOAD_ERR_FORM_SIZE) {
-                        echo json_encode(["error" => "One of the attached files is too large. Please attach files under 4 MB."]);
-                        exit();
-                    }
-                    if ($err !== UPLOAD_ERR_OK) { continue; }  // skip empty slots
-
-                    $bytes = @file_get_contents($_FILES['files']['tmp_name'][$i]);
-                    if ($bytes === false) { continue; }
-
-                    $originalName = basename($_FILES['files']['name'][$i]);
-                    if ($originalName === '') { $originalName = 'attachment'; }
-                    $pendingFiles[] = [
-                        'name' => mb_substr($originalName, 0, 255),
-                        'mime' => $_FILES['files']['type'][$i] ?: 'application/octet-stream',
-                        'size' => strlen($bytes),
-                        'data' => base64_encode($bytes),
-                    ];
-                }
+            try {
+                $pendingFiles = read_uploaded_files('files');
+            } catch (RuntimeException $e) {
+                api_fail(400, $e->getMessage());
             }
 
             // Insert the ledger row and its attachments atomically.
@@ -1136,7 +1231,8 @@ if ($method === 'POST') {
             $email = trim(strtolower($_POST['email'] ?? ''));
             $phone = trim($_POST['phone'] ?? ''); 
             $role = trim($_POST['role'] ?? 'Agent');
-            $salary = (float)($_POST['base_salary'] ?? 0.00);
+            $salary = read_amount($_POST['base_salary'] ?? 0, 'Base salary');
+            if ($salary < 0) { api_fail(400, 'Base salary cannot be negative.'); }
 
             if (empty($name) || empty($email)) {
                 echo json_encode(["error" => "Name and email cannot be blank during modifications."]);
@@ -1157,28 +1253,24 @@ if ($method === 'POST') {
                 }
             }
 
-            if ($resetPassword) {
-                $stmt = $conn->prepare("UPDATE employees SET name = :name, email = :email, phone = :phone, role = :role, base_salary = :salary, password_hash = :password_hash WHERE id = :id");
-                $stmt->execute([
-                    ':name' => $name,
-                    ':email' => $email,
-                    ':phone' => $phone,
-                    ':role' => $role,
-                    ':salary' => $salary,
-                    ':password_hash' => password_hash($newPassword, PASSWORD_DEFAULT),
-                    ':id' => $empId
-                ]);
-            } else {
-                $stmt = $conn->prepare("UPDATE employees SET name = :name, email = :email, phone = :phone, role = :role, base_salary = :salary WHERE id = :id");
-                $stmt->execute([
-                    ':name' => $name,
-                    ':email' => $email,
-                    ':phone' => $phone,
-                    ':role' => $role,
-                    ':salary' => $salary,
-                    ':id' => $empId
-                ]);
+            $vals = [
+                ':name' => $name,
+                ':email' => $email,
+                ':phone' => $phone,
+                ':role' => $role,
+                ':salary' => $salary,
+                ':id' => $empId,
+            ];
+            if ($resetPassword) { $vals[':password_hash'] = password_hash($newPassword, PASSWORD_DEFAULT); }
+            try {
+                $stmt = $conn->prepare('UPDATE employees SET name = :name, email = :email, phone = :phone, role = :role, base_salary = :salary'
+                    . ($resetPassword ? ', password_hash = :password_hash' : '') . ' WHERE id = :id');
+                $stmt->execute($vals);
+            } catch (PDOException $e) {
+                if ($e->getCode() === '23505') { api_fail(400, 'Another employee already uses this email address.'); }
+                throw $e;
             }
+            if ($stmt->rowCount() === 0) { api_fail(404, 'This employee no longer exists. Refresh the page.'); }
             log_audit_event($conn, $actorEmail, 'update', 'employee', "Updated employee #$empId ($name)" . ($resetPassword ? " (password reset)" : ""));
             echo json_encode(["success" => true, "message" => "Employee profile changes successfully committed."]);
         }
@@ -1187,7 +1279,8 @@ if ($method === 'POST') {
             $empId = (int)($_POST['employee_id'] ?? 0);
             $empLookup = $conn->prepare("SELECT name FROM employees WHERE id = :id");
             $empLookup->execute([':id' => $empId]);
-            $empName = $empLookup->fetchColumn() ?: "#$empId";
+            $empName = $empLookup->fetchColumn();
+            if ($empName === false) { api_fail(404, 'This employee was already removed. Refresh the page.'); }
             $stmt = $conn->prepare("DELETE FROM employees WHERE id = :id");
             $stmt->execute([':id' => $empId]);
             log_audit_event($conn, $actorEmail, 'delete', 'employee', "Deleted employee $empName");
@@ -1202,12 +1295,16 @@ if ($method === 'POST') {
             $bill_of_lading = trim($_POST['bill_of_lading'] ?? '');
             $identification_no = trim($_POST['identification_no'] ?? '');
             $type = trim($_POST['type'] ?? 'Income');
-            $amount = (float)($_POST['amount'] ?? 0.00);
+            $amount = read_amount($_POST['amount'] ?? 0, 'Amount');
 
             if ($txId <= 0 || empty($category)) {
                 echo json_encode(["error" => "Invalid entry lines or category field data structure missing."]);
                 exit();
             }
+
+            if (!in_array($type, ['Income', 'Expense'], true)) { api_fail(400, 'Choose whether this is income or an expense.'); }
+            if ($amount <= 0) { api_fail(400, 'Transaction amount must be greater than zero.'); }
+            refuse_if_invoice_entry($conn, $txId);
 
             $stmt = $conn->prepare("UPDATE transactions SET category = :category, reference_no = :ref, bill_of_lading = :bol, identification_no = :ident, type = :type, amount = :amount WHERE id = :id");
             $stmt->execute([
@@ -1219,6 +1316,7 @@ if ($method === 'POST') {
                 ':amount' => $amount,
                 ':id' => $txId
             ]);
+            if ($stmt->rowCount() === 0) { api_fail(404, 'This ledger entry no longer exists. Refresh the page.'); }
             log_audit_event($conn, $actorEmail, 'update', 'transaction', "Updated transaction #$txId ($category)");
             echo json_encode(["success" => true, "message" => "Ledger transaction line updated successfully!"]);
         }
@@ -1226,8 +1324,10 @@ if ($method === 'POST') {
         elseif ($action === 'delete_transaction') {
             $actorEmail = require_finance_email();
             $txId = (int)($_POST['transaction_id'] ?? 0);
+            refuse_if_invoice_entry($conn, $txId);
             $stmt = $conn->prepare("DELETE FROM transactions WHERE id = :id");
             $stmt->execute([':id' => $txId]);
+            if ($stmt->rowCount() === 0) { api_fail(404, 'This ledger entry was already deleted. Refresh the page.'); }
             log_audit_event($conn, $actorEmail, 'delete', 'transaction', "Deleted transaction #$txId");
             echo json_encode(["success" => true, "message" => "Transaction registry entry completely dropped from system ledger."]);
         }
@@ -1244,10 +1344,21 @@ if ($method === 'POST') {
                 exit();
             }
 
+            if ((float)$emp['base_salary'] <= 0) {
+                api_fail(400, "Set a base salary for " . $emp['name'] . " before paying them.");
+            }
+
             $conn->beginTransaction();
-            
-            $updateStmt = $conn->prepare("UPDATE employees SET status = 'Paid (Current Month)' WHERE id = :id");
+
+            // The month check is part of the UPDATE, so a double click or two
+            // open tabs can never pay the same month twice.
+            $updateStmt = $conn->prepare("UPDATE employees SET status = 'Paid (Current Month)', last_paid_on = CURRENT_DATE
+                                          WHERE id = :id AND (last_paid_on IS NULL OR last_paid_on < date_trunc('month', CURRENT_DATE))");
             $updateStmt->execute([':id' => $empId]);
+            if ($updateStmt->rowCount() === 0) {
+                $conn->rollBack();
+                api_fail(409, $emp['name'] . " has already been paid this month.");
+            }
             
             $txStmt = $conn->prepare("INSERT INTO transactions (type, amount, category, notes) VALUES ('Expense', :amount, 'Staff Payroll Distribution', :notes)");
             $txStmt->execute([
@@ -1274,6 +1385,8 @@ if ($method === 'POST') {
                 exit();
             }
 
+            $classification = read_shipment_classification($conn);
+
             // Read any newly-attached documents BEFORE touching the DB so an
             // oversized file fails cleanly. New files are APPENDED to the
             // shipment's existing manifest (stored in shipment_files in the DB,
@@ -1287,8 +1400,10 @@ if ($method === 'POST') {
 
             $conn->beginTransaction();
             try {
-                $stmt = $conn->prepare('UPDATE shipments SET "containerNo" = :containerNo, "clientName" = :clientName, status = :status, origin = :origin, destination = :destination, notes = :notes, edited_by = :editedBy, edited_at = NOW() WHERE id = :id');
-                $stmt->execute([
+                $extraSet = '';
+                foreach (array_keys($classification) as $col) { $extraSet .= ", $col = :$col"; }
+                $stmt = $conn->prepare('UPDATE shipments SET "containerNo" = :containerNo, "clientName" = :clientName, status = :status, origin = :origin, destination = :destination, notes = :notes, edited_by = :editedBy, edited_at = NOW()' . $extraSet . ' WHERE id = :id');
+                $stmt->execute($classification + [
                     ':containerNo' => $containerNo,
                     ':clientName' => $clientName,
                     ':status' => $status,
@@ -1298,6 +1413,10 @@ if ($method === 'POST') {
                     ':editedBy' => $actorEmail,
                     ':id' => $shipId
                 ]);
+                if ($stmt->rowCount() === 0) {
+                    $conn->rollBack();
+                    api_fail(404, 'This shipment no longer exists. Refresh the page.');
+                }
                 insert_owned_files($conn, 'shipment_files', 'shipment_id', $shipId, $pendingFiles);
                 $conn->commit();
             } catch (Exception $e) {
@@ -1318,6 +1437,7 @@ if ($method === 'POST') {
             // both need to see that actual status even after approval.
             $stmt = $conn->prepare("UPDATE shipments SET approved = 1, approved_at = NOW() WHERE id = :id");
             $stmt->execute([':id' => $shipId]);
+            if ($stmt->rowCount() === 0) { api_fail(404, 'This shipment no longer exists. Refresh the page.'); }
             log_audit_event($conn, $actorEmail, 'approve', 'shipment', "Approved shipment #$shipId");
             echo json_encode(["success" => true, "message" => "Shipment layout cleared & marked approved."]);
         }
@@ -1326,6 +1446,7 @@ if ($method === 'POST') {
             $shipId = (int)($_POST['shipment_id'] ?? 0);
             $stmt = $conn->prepare("DELETE FROM shipments WHERE id = :id");
             $stmt->execute([':id' => $shipId]);
+            if ($stmt->rowCount() === 0) { api_fail(404, 'This shipment was already deleted. Refresh the page.'); }
             log_audit_event($conn, $actorEmail, 'delete', 'shipment', "Deleted shipment #$shipId");
             echo json_encode(["success" => true, "message" => "Shipment entry permanently erased from database."]);
         }
@@ -1368,6 +1489,8 @@ if ($method === 'POST') {
                 exit();
             }
 
+            $classification = read_shipment_classification($conn);
+
             // Manifest files are stored in the DB (shipment_files), NOT on disk —
             // the Vercel container FS is read-only/ephemeral. Read them BEFORE
             // touching the DB so an oversized file fails cleanly.
@@ -1385,7 +1508,7 @@ if ($method === 'POST') {
             // Row + attachments are committed atomically.
             $conn->beginTransaction();
             try {
-                $stmt = $conn->prepare('INSERT INTO shipments ("containerNo", "clientName", status, origin, destination, notes, "updatedBy", "timestamp", edited_by, edited_at) VALUES (:containerNo, :clientName, :status, :origin, :destination, :notes, :updatedBy, NOW(), :editedBy, ' . ($loggedOnBehalf ? "NOW()" : "NULL") . ') RETURNING id');
+                $stmt = $conn->prepare('INSERT INTO shipments ("containerNo", "clientName", status, origin, destination, notes, "updatedBy", "timestamp", edited_by, regime, consignment_type, customer_id, edited_at) VALUES (:containerNo, :clientName, :status, :origin, :destination, :notes, :updatedBy, NOW(), :editedBy, :regime, :consignment_type, :customer_id, ' . ($loggedOnBehalf ? "NOW()" : "NULL") . ') RETURNING id');
                 $stmt->execute([
                     ':containerNo' => $containerNo,
                     ':clientName' => $clientName,
@@ -1394,7 +1517,10 @@ if ($method === 'POST') {
                     ':destination' => $destination,
                     ':notes' => $notes,
                     ':updatedBy' => $updatedBy,
-                    ':editedBy' => $loggedOnBehalf ? $actorEmail : null
+                    ':editedBy' => $loggedOnBehalf ? $actorEmail : null,
+                    ':regime' => $classification['regime'] ?? null,
+                    ':consignment_type' => $classification['consignment_type'] ?? null,
+                    ':customer_id' => $classification['customer_id'] ?? null,
                 ]);
                 $shipId = (int)$stmt->fetchColumn();
                 insert_owned_files($conn, 'shipment_files', 'shipment_id', $shipId, $pendingFiles);
@@ -1483,7 +1609,8 @@ if ($method === 'POST') {
         if (isset($conn) && $conn->inTransaction()) {
             $conn->rollBack();
         }
-        echo json_encode(["error" => "Action Failure: " . $e->getMessage()]);
+        http_response_code($e instanceof PDOException ? 400 : 500);
+        echo json_encode(["error" => db_error_message($e)]);
     }
 }
 ?>

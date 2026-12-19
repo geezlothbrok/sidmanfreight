@@ -1,5 +1,19 @@
 # Deployment
 
+> **Since 18 December 2026 the live site and API run on a VPS, not Vercel.**
+> The stack and its `deploy.sh` live in the separate `vps-migration` folder
+> (`./deploy.sh sidman`). It builds `backend/Dockerfile`, not
+> `Dockerfile.vercel`. The Vercel sections below are kept for rollback only.
+>
+> **The app calls the API on its own origin** (`/manager_api.php`, proxied by
+> Caddy), so there is no second hostname that can go stale in someone's DNS.
+> `api.sidmanfreightconsult.com` still answers for older pages.
+>
+> **Schema changes go in `backend/migrate.php`.** It runs every time the API
+> container starts and adds whatever is missing. The `.sql` files are reference
+> copies: a release went live without them being applied, which broke every
+> invoice save and the whole Receipts section.
+
 Two Vercel projects from this one repository, distinguished by **Root Directory**:
 
 | Project | Root Directory | Serves | Domain |
@@ -121,8 +135,8 @@ accepts either role), so the separate portal is a convenience, not a gate.
 rewrite is what allows a refresh on `/manager-dashboard` to work — without it
 Vercel returns 404, because `index.html` is the only file that exists on disk.
 
-`VITE_API_URL` is optional: the app already falls back to
-`https://api.sidmanfreightconsult.com/manager_api.php` off localhost. Set it
+`VITE_API_URL` is optional: the app already falls back to `/manager_api.php` on
+its own origin off localhost. Set it
 only if the API moves.
 
 ---

@@ -8,6 +8,7 @@ import {
 } from '@rfdtech/components';
 
 import { authFetch } from '../../../utils/authFetch';
+import { amountOrZero } from '../../../utils/amount';
 import {
   PAYMENT_METHODS, REFERENCE_LABEL, amountInWords, money, printReceipt,
 } from '../../../utils/receiptDocument';
@@ -107,7 +108,7 @@ export default function ReceiptManager({ apiUrl, onToast }) {
   const validate = (r) => {
     if (!String(r.receipt_no).trim()) return 'Enter a receipt number.';
     if (!String(r.received_from).trim()) return 'Enter who the payment was received from.';
-    if (!(Number(r.amount) > 0)) return 'Enter an amount greater than zero.';
+    if (!(amountOrZero(r.amount) > 0)) return 'Enter an amount greater than zero.';
     return '';
   };
 
@@ -305,7 +306,7 @@ export default function ReceiptManager({ apiUrl, onToast }) {
                   </FieldControl></Field>
                 </div>
 
-                {Number(editing.amount) > 0 ? (
+                {amountOrZero(editing.amount) > 0 ? (
                   <p className="rct-words">{amountInWords(editing.amount)}</p>
                 ) : null}
 

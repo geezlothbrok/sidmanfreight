@@ -3,6 +3,7 @@
 // the top half of an A4 sheet, the usual size for a receipt.
 
 import logoUrl from '../assets/images/logo-trimmed.jpg';
+import { amountOrZero } from './amount';
 import { COMPANY } from './invoiceDocument';
 
 export const PAYMENT_METHODS = ['Cash', 'Bank Transfer', 'Mobile Money', 'Cheque'];
@@ -15,10 +16,7 @@ export const REFERENCE_LABEL = {
   Cheque: 'Cheque number',
 };
 
-const num = (v) => {
-  const n = Number(v);
-  return Number.isFinite(n) ? n : 0;
-};
+const num = amountOrZero;
 
 export const money = (n) =>
   num(n).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });

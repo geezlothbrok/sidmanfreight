@@ -27,7 +27,7 @@ const DUTY_API_BASE =
   import.meta.env.VITE_API_URL ||
   (window.location.hostname === "localhost"
     ? "/backend/manager_api.php"
-    : "https://api.sidmanfreightconsult.com/manager_api.php")
+    : "/manager_api.php")
 
 const ENDPOINT = `${DUTY_API_BASE}?action=contact`
 

@@ -333,6 +333,9 @@ ALTER TABLE ONLY public.shipments
 ALTER TABLE ONLY public.transaction_files
     ADD CONSTRAINT transaction_files_transaction_id_fkey FOREIGN KEY (transaction_id) REFERENCES public.transactions(id) ON DELETE CASCADE;
 
+-- Payroll: the month a salary was last paid for (added by backend/migrate.php).
+ALTER TABLE public.employees ADD COLUMN IF NOT EXISTS last_paid_on date;
+
 -- Payment receipts (backend/receipts_pg.sql). Added after this file was
 -- generated, so it is written by hand rather than dumped.
 CREATE TABLE IF NOT EXISTS public.receipts (

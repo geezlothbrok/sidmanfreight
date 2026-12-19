@@ -4,14 +4,17 @@ import { setSession } from '../../utils/auth';
 import { FiEye, FiEyeOff } from 'react-icons/fi';
 import './Login.css';
 
-const API_URL = import.meta.env.VITE_API_URL || (window.location.hostname === 'localhost' ? '/backend/manager_api.php' : 'https://api.sidmanfreightconsult.com/manager_api.php');
+const API_URL = import.meta.env.VITE_API_URL || (window.location.hostname === 'localhost' ? '/backend/manager_api.php' : '/manager_api.php');
 
 function Login() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
-  const [message, setMessage] = useState('');
+  const [message, setMessage] = useState(() =>
+    new URLSearchParams(window.location.search).has('expired')
+      ? 'Your session has ended. Please log in again.'
+      : '');
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
 

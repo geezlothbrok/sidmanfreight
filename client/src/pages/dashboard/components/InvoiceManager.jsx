@@ -7,7 +7,9 @@ import {
   Dialog, DialogPortal, DialogOverlay, DialogContent, DialogTitle, DialogDescription,
 } from '@rfdtech/components';
 
-import { authFetch } from '../../../utils/authFetch';
+import { authFetch, fetchList, postForm } from '../../../utils/authFetch';
+import { amountOrZero, parseAmount } from '../../../utils/amount';
+import ConfirmDelete from './ConfirmDelete';
 import {
   DEFAULT_ITEMS, SECTION_LABELS, computeTotals, printInvoice,
 } from '../../../utils/invoiceDocument';
@@ -49,16 +51,17 @@ export default function InvoiceManager({ apiUrl, onToast }) {
   const [editing, setEditing] = useState(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState('');
+  const [deleting, setDeleting] = useState(null);
 
   const table = useTableState({ paramPrefix: 'invoices', defaultPageSize: 10 });
 
   const load = useCallback(async () => {
     try {
-      const res = await authFetch(`${apiUrl}?action=get_invoices`);
-      const data = await res.json().catch(() => []);
-      setInvoices(Array.isArray(data) ? data : []);
-    } catch {
-      setError('Could not load invoices.');
+      setInvoices(await fetchList(`${apiUrl}?action=get_invoices`));
+      setLoadError('');
+    } catch (err) {
+      setLoadError(err.message);
     }
   }, [apiUrl]);
 
@@ -142,33 +145,49 @@ export default function InvoiceManager({ apiUrl, onToast }) {
     openForm(draft);
   };
 
+  /** What the server would refuse, said before the round trip. */
+  const validate = (inv) => {
+    if (!String(inv.invoice_no || '').trim()) return 'Enter an invoice number.';
+    if (!String(inv.client_name || '').trim()) return 'Enter the client name.';
+    for (const it of inv.items) {
+      const desc = String(it.description || '').trim();
+      const label = desc || 'a charge line';
+      if (Number.isNaN(parseAmount(it.qty))) return `The quantity for ${label} is not a number.`;
+      if (Number.isNaN(parseAmount(it.rate))) return `The rate for ${label} is not a number.`;
+      if (!desc && parseAmount(it.qty) * parseAmount(it.rate) !== 0) {
+        return 'One of the charge lines has an amount but no description. Add a description or remove the line.';
+      }
+    }
+    if (Number.isNaN(parseAmount(inv.vat_rate))) return 'The VAT rate is not a number.';
+    if (Number.isNaN(parseAmount(inv.deposit))) return 'The deposit is not a number.';
+    return '';
+  };
+
   const save = async () => {
+    const problem = validate(editing);
+    if (problem) { setError(problem); return; }
     setSaving(true); setError('');
     try {
-      const fd = new FormData();
-      Object.entries(editing).forEach(([k, val]) => {
-        if (k !== 'items' && k !== 'totals') fd.append(k, val ?? '');
-      });
-      fd.append('items', JSON.stringify(editing.items));
-      const res = await authFetch(`${apiUrl}?action=save_invoice`, { method: 'POST', body: fd });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && data.success) {
-        onToast?.({ title: 'Invoice saved', variant: 'success' });
-        setEditing(null);
-        load();
-      } else {
-        setError(data.error || 'Could not save the invoice.');
-      }
-    } catch {
-      setError('Could not reach the portal.');
+      const { items, totals: _totals, ...fields } = editing;
+      await postForm(`${apiUrl}?action=save_invoice`, { ...fields, items: JSON.stringify(items) });
+      onToast?.({ title: `Invoice ${editing.invoice_no} saved`, variant: 'success' });
+      setEditing(null);
+      load();
+    } catch (err) {
+      setError(err.message);
     }
     setSaving(false);
   };
 
-  const remove = async (row) => {
-    const fd = new FormData();
-    fd.append('id', row.id);
-    await authFetch(`${apiUrl}?action=delete_invoice`, { method: 'POST', body: fd }).catch(() => {});
+  const confirmDelete = async () => {
+    const row = deleting;
+    setDeleting(null);
+    try {
+      await postForm(`${apiUrl}?action=delete_invoice`, { id: row.id });
+      onToast?.({ title: `Invoice ${row.invoice_no} deleted`, variant: 'success' });
+    } catch (err) {
+      onToast?.({ title: err.message, variant: 'error' });
+    }
     load();
   };
 
@@ -225,7 +244,7 @@ export default function InvoiceManager({ apiUrl, onToast }) {
           >
             <FiEdit2 />
           </Button>
-          <Button variant="ghost" size="sm" aria-label="Delete invoice" onClick={() => remove(row)}>
+          <Button variant="ghost" size="sm" aria-label="Delete invoice" onClick={() => setDeleting(row)}>
             <FiTrash2 />
           </Button>
         </div>
@@ -251,6 +270,7 @@ export default function InvoiceManager({ apiUrl, onToast }) {
             </Button>
           </CardActions>
         </CardHeader>
+        {loadError ? <p className="mgr-inline-error rct-load-error">{loadError}</p> : null}
         <Table variant="soft" paramPrefix="invoices">
           <TableHeader><TableSearch placeholder="Search invoices..." /></TableHeader>
           <TableContent variant="soft" columns={columns} data={paged} rowKey={(r) => r.id} />
@@ -315,7 +335,7 @@ export default function InvoiceManager({ apiUrl, onToast }) {
                         // Paid means fully paid: fill the deposit so Outstanding reads 0.
                         if (status === 'Paid') {
                           const { total } = computeTotals(s.items, s.vat_rate, s.deposit);
-                          if (Number(s.deposit || 0) < total) return { ...s, status, deposit: String(total) };
+                          if (amountOrZero(s.deposit) < total) return { ...s, status, deposit: String(total) };
                         }
                         return { ...s, status };
                       })}
@@ -363,7 +383,7 @@ export default function InvoiceManager({ apiUrl, onToast }) {
                               <td><Input value={it.qty} onChange={setItem(i, 'qty')} inputMode="decimal" /></td>
                               <td><Input value={it.rate} onChange={setItem(i, 'rate')} inputMode="decimal" /></td>
                               <td className="inv-amount-cell">
-                                {money(Number(it.qty || 0) * Number(it.rate || 0))}
+                                {money(amountOrZero(it.qty) * amountOrZero(it.rate))}
                               </td>
                               <td>
                                 <Button variant="ghost" size="sm" aria-label="Remove line" onClick={() => removeRow(i)}>
@@ -392,7 +412,7 @@ export default function InvoiceManager({ apiUrl, onToast }) {
                     <div><dt>Sub total 1 (3rd party)</dt><dd>{money(totals.subTotal1)}</dd></div>
                     <div><dt>Sub total 2 (services)</dt><dd>{money(totals.subTotal2)}</dd></div>
                     <div><dt>Subtotal</dt><dd>{money(totals.subtotal)}</dd></div>
-                    <div><dt>VAT {Number(editing.vat_rate)}% on services</dt><dd>{money(totals.vat)}</dd></div>
+                    <div><dt>VAT {amountOrZero(editing.vat_rate)}% on services</dt><dd>{money(totals.vat)}</dd></div>
                     <div className="tot"><dt>Total bill</dt><dd>GH₵{money(totals.total)}</dd></div>
                     {/* Entered right here: this is where managers look for it, and
                         Outstanding updates as they type. */}
@@ -432,6 +452,16 @@ export default function InvoiceManager({ apiUrl, onToast }) {
           </DialogContent>
         </DialogPortal>
       </Dialog>
+
+      <ConfirmDelete
+        title={deleting ? `Delete invoice ${deleting.invoice_no}?` : ''}
+        onConfirm={confirmDelete}
+        onCancel={() => setDeleting(null)}
+      >
+        This permanently removes the GH₵{money(deleting?.totals?.total)} invoice for{' '}
+        {deleting?.client_name}
+        {deleting?.status === 'Paid' ? ', and takes its income out of Finances' : ''}. It cannot be undone.
+      </ConfirmDelete>
     </>
   );
 }
