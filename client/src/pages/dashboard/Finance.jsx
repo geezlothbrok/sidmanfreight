@@ -621,6 +621,7 @@ function FinanceInner() {
               <div><span>Identification Number</span><strong>{viewingTransaction?.identification_no || 'N/A'}</strong></div>
               <div><span>Stream Flow</span><strong>{viewingTransaction?.type || 'Income'}</strong></div>
               <div><span>Net Amount</span><strong>GH₵{!isNaN(parseFloat(viewingTransaction?.amount)) ? parseFloat(viewingTransaction?.amount).toFixed(2) : '0.00'}</strong></div>
+              <div><span>Notes</span><strong>{viewingTransaction?.notes || 'None'}</strong></div>
             </div>
           </DialogContent>
         </DialogPortal>

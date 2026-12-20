@@ -227,6 +227,14 @@ tbody tr.row-editable-active {
   background: var(--clet-bg, #fff);
   box-shadow: -8px 0 8px -8px rgba(15, 23, 42, 0.18);
 }
+.clet-table__content tr:is(:hover, :nth-child(even)) > td:has(> .inv-row-actions),
+.clet-table__content tr:is(:hover, :nth-child(even)) > td:has(> [aria-label="Row actions"]) {
+  background: inherit;
+}
+
+/* Long values (ledger notes) wrap beside their label in the details windows. */
+:is(.mgr-view-details, .fin-view-details) > div { gap: 1.5rem; }
+:is(.mgr-view-details, .fin-view-details) strong { text-align: right; overflow-wrap: anywhere; }
 
 /* Column headings that sort the whole list (components/tableSorting.jsx). */
 .portal-sort {
