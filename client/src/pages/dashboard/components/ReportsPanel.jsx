@@ -50,6 +50,13 @@ export default function ReportsPanel({ apiUrl }) {
   const [error, setError] = useState('');
 
   const load = useCallback(async (f, t) => {
+    // Dates are YYYY-MM-DD, so they compare as text. A backwards range would
+    // come back as a report full of zeros that looks real.
+    if (!f || !t || f > t) {
+      setData(null);
+      setError(!f || !t ? 'Choose both a start and an end date.' : 'The "From" date is after the "To" date. Swap them to see the report.');
+      return;
+    }
     setLoading(true); setError('');
     try {
       const res = await authFetch(`${apiUrl}?action=get_report&from=${f}&to=${t}`);
@@ -162,7 +169,7 @@ export default function ReportsPanel({ apiUrl }) {
             {(data.finance_by_category || []).length > 0 ? (
               <table className="rpt-cat-table">
                 <thead>
-                  <tr><th>Category</th><th>Type</th><th>Entries</th><th>Amount</th></tr>
+                  <tr><th>Category</th><th className="c">Type</th><th className="c">Entries</th><th className="n">Amount</th></tr>
                 </thead>
                 <tbody>
                   {data.finance_by_category.map((c, i) => (

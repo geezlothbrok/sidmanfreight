@@ -12,6 +12,7 @@ import { amountOrZero } from '../../../utils/amount';
 import {
   PAYMENT_METHODS, REFERENCE_LABEL, amountInWords, money, printReceipt,
 } from '../../../utils/receiptDocument';
+import { pageRows, sortRows, sortableColumns } from './tableSorting';
 
 const METHOD_BADGE = { Cash: 'success', 'Bank Transfer': 'primary', 'Mobile Money': 'warning', Cheque: 'default' };
 
@@ -27,6 +28,11 @@ const formatDate = (v) => {
   return Number.isNaN(d.getTime())
     ? String(v)
     : d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+};
+
+const SORT_ACCESSORS = {
+  receipt_no: (r) => r.receipt_no || '',
+  received_from: (r) => r.received_from || '',
 };
 
 export default function ReceiptManager({ apiUrl, onToast }) {
@@ -205,8 +211,7 @@ export default function ReceiptManager({ apiUrl, onToast }) {
     `${r.receipt_no} ${r.received_from} ${r.invoice_no || ''} ${r.description || ''} ${r.payment_reference || ''}`
       .toLowerCase().includes(q)
   );
-  const pageSize = table.pageSize || 10;
-  const paged = filtered.slice((table.page - 1) * pageSize, table.page * pageSize);
+  const { paged, totalPages } = pageRows(sortRows(filtered, table.sort, SORT_ACCESSORS), table);
   const filteredTotal = filtered.reduce((sum, r) => sum + Number(r.amount || 0), 0);
 
   const invoiceOptions = invoices.map((i) => ({
@@ -229,12 +234,12 @@ export default function ReceiptManager({ apiUrl, onToast }) {
         <Table variant="soft" paramPrefix="receipts">
           <TableHeader><TableSearch placeholder="Search receipts..." /></TableHeader>
           <TableContent
-            variant="soft" columns={columns} data={paged} rowKey={(r) => r.id}
+            variant="soft" columns={sortableColumns(columns, table)} data={paged} rowKey={(r) => r.id}
             emptyText="No receipts yet. Use New Receipt to record a payment."
           />
           <TableFooter>
             <TablePagination
-              totalPages={Math.max(1, Math.ceil(filtered.length / pageSize))}
+              totalPages={totalPages}
               totalItems={filtered.length}
             />
           </TableFooter>

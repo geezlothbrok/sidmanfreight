@@ -3,6 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { getCurrentUser, serverLogout, displayNameFromEmail, initialsFromEmail } from '../../utils/auth';
 import { authFetch, fetchList, postForm } from '../../utils/authFetch';
 import ProfileMenu from './components/ProfileMenu';
+import { sortRows, sortableColumns } from './components/tableSorting';
+import LoggedExportButton from './components/LoggedExportButton';
 import { SHIPMENT_COLUMNS, TRANSACTION_COLUMNS, printReport } from '../../utils/reportExport';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -11,7 +13,6 @@ import { FiTrendingUp, FiTrendingDown, FiDollarSign, FiPlus, FiDownload, FiPaper
 import {
   ThemeProvider, AppLayout, AppHeader, AppHeaderActions, AppBody,
   MetricCard, Card, CardHeader, CardTitle, CardActions, Badge, Button,
-  ExportButton,
   Table, TableHeader, TableSearch, TableContent, TableFooter, TablePagination, useTableState,
   Form, FormField, Field, FieldLabel, FieldControl, FieldError, Input, Dropdown, UploadField,
   Dialog, DialogPortal, DialogOverlay, DialogContent, DialogTitle, DialogDescription,
@@ -42,21 +43,6 @@ const transactionFormSchema = z.object({
   identification_no: z.string().trim().optional(),
   amount: z.coerce.number({ error: 'Enter a valid amount' }).positive('Amount must be greater than 0'),
 });
-
-function sortRows(rows, sort, accessors) {
-  const getValue = sort && accessors[sort.column];
-  if (!getValue) return rows;
-  const dir = sort.direction === 'desc' ? -1 : 1;
-  return [...rows].sort((a, b) => {
-    const av = getValue(a);
-    const bv = getValue(b);
-    if (av == null && bv == null) return 0;
-    if (av == null) return 1;
-    if (bv == null) return -1;
-    if (typeof av === 'number' && typeof bv === 'number') return (av - bv) * dir;
-    return String(av).localeCompare(String(bv)) * dir;
-  });
-}
 
 const TRANSACTION_ACCESSORS = {
   date: (t) => (t.date_logged ? new Date(t.date_logged).getTime() : 0),
@@ -461,7 +447,8 @@ function FinanceInner() {
             <CardHeader>
               <CardTitle>Auditable Balance Flow Ledger</CardTitle>
               <CardActions>
-                <ExportButton
+                <LoggedExportButton
+                  onExport={logExport}
                   variant="secondary"
                   size="sm"
                   data={transactions}
@@ -480,7 +467,7 @@ function FinanceInner() {
             </CardHeader>
             <Table variant="soft" paramPrefix="ledger">
               <TableHeader><TableSearch placeholder="Search ledger entries..." /></TableHeader>
-              <TableContent variant="soft" columns={transactionColumns} data={transactionsPaged} rowKey={(t) => t.id} />
+              <TableContent variant="soft" columns={sortableColumns(transactionColumns, transactionsTable)} data={transactionsPaged} rowKey={(t) => t.id} />
               <TableFooter><TablePagination totalPages={transactionsTotalPages} totalItems={transactionsSorted.length} /></TableFooter>
             </Table>
           </Card>
@@ -491,7 +478,8 @@ function FinanceInner() {
               <CardActions>
                 {showShipments && (
                   <>
-                    <ExportButton
+                    <LoggedExportButton
+                      onExport={logExport}
                       variant="secondary"
                       size="sm"
                       data={approvedShipments}
@@ -513,7 +501,7 @@ function FinanceInner() {
             {showShipments && (
               <Table variant="soft" paramPrefix="fin-shipments">
                 <TableHeader><TableSearch placeholder="Search approved shipments..." /></TableHeader>
-                <TableContent variant="soft" columns={shipmentColumns} data={shipmentsPaged} rowKey={(s) => s.id} />
+                <TableContent variant="soft" columns={sortableColumns(shipmentColumns, shipmentsTable)} data={shipmentsPaged} rowKey={(s) => s.id} />
                 <TableFooter><TablePagination totalPages={shipmentsTotalPages} totalItems={shipmentsSorted.length} /></TableFooter>
               </Table>
             )}

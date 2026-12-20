@@ -204,16 +204,119 @@ tbody tr.row-editable-active {
   color: #7f1d1d;
 }
 
-/* The component library hides a selectable table's checkboxes until a row is
-   already selected, so nobody could tell that shipments can be ticked to
-   approve, edit or delete them. Keep them visible. */
-.clet-table__content .clet-table__checkbox-cell {
+/* The component library draws a checkbox on every row of every table and hides
+   it until something is selected, so nobody could tell that shipments can be
+   ticked to approve, edit or delete them. Show the boxes there, and drop the
+   column from tables where ticking a row does nothing. */
+.portal-selectable .clet-table__checkbox-cell {
   width: 40px;
   min-width: 40px;
   max-width: 40px;
   padding-left: 12px;
 }
-.clet-table__content .clet-table__checkbox-cell > * { opacity: 1; }
+.portal-selectable .clet-table__checkbox-cell > * { opacity: 1; }
+.clet-table__content:not(.portal-selectable) .clet-table__checkbox-cell { display: none; }
+
+/* On a laptop the wide tables scroll sideways, which pushed Print, Edit and
+   Delete out of sight. Keep that last column pinned to the right edge. */
+.clet-table__content td:has(> .inv-row-actions),
+.clet-table__content td:has(> [aria-label="Row actions"]) {
+  position: sticky;
+  right: 0;
+  z-index: 1;
+  background: var(--clet-bg, #fff);
+  box-shadow: -8px 0 8px -8px rgba(15, 23, 42, 0.18);
+}
+
+/* Column headings that sort the whole list (components/tableSorting.jsx). */
+.portal-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.portal-sort svg { flex: none; opacity: 0.45; }
+.portal-sort:hover svg, .portal-sort.is-sorted svg { opacity: 1; }
+.portal-sort:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; border-radius: 3px; }
+
+.portal-export { display: inline-flex; }
+
+/* Why a form would not save. It had no style of its own and read as body text. */
+.mgr-inline-error { margin: 0; color: var(--clet-error); font-weight: 600; }
+
+/* The switcher tiles are a fixed 80px, which cut two-line names in half. */
+.clet-app-switcher__panel .clet-app-switcher__item { height: auto; min-height: 80px; justify-content: flex-start; }
+
+/* The upload box says "Only any files are supported." when every type is
+   allowed. Its wording is not configurable, so replace it with the real limit. */
+.clet-upload-field__subtitle { font-size: 0; }
+.clet-upload-field__subtitle::after { content: "Any file type, up to 8 MB each"; font-size: 0.85rem; }
 
 /* Account name on the navy header: the default text colour is near-black. */
 .clet-app-header.clet-app-header--primary .clet-app-header__user-name { color: #fff; }
+
+/* ==========================================================================
+   🌙 DARK MODE (the moon icon in the profile menu)
+   ==========================================================================
+   The rules above and in the three page stylesheets fix light backgrounds while
+   the text follows the theme, so dark mode put near-white text on near-white
+   rows. Everything below gives those surfaces a dark counterpart.
+   ========================================================================== */
+html[data-clet-theme="dark"] {
+  color-scheme: dark;
+  --sidman-navy: #cfe0f7;
+  --sidman-navy-050: #26303d;
+  --sidman-navy-100: #2c3a4d;
+  --sidman-navy-200: #43546b;
+}
+html[data-clet-theme="dark"] .clet-badge--default { color: #cfdcea; }
+html[data-clet-theme="dark"] .mgr-table-wrapper tbody tr { background-color: var(--clet-bg); border-color: var(--clet-border); }
+html[data-clet-theme="dark"] tbody tr:hover { background-color: var(--clet-hover); }
+html[data-clet-theme="dark"] :is(th, td) { border-color: var(--clet-border); }
+html[data-clet-theme="dark"] .recharts-cartesian-grid line { stroke: var(--clet-border); }
+html[data-clet-theme="dark"] .clet-table .clet-table__content tbody tr:nth-child(even) { background-color: #262728; }
+html[data-clet-theme="dark"] .clet-table .clet-table__content tbody tr:hover { background-color: var(--sidman-navy-100); }
+html[data-clet-theme="dark"] .clet-table .clet-table__content tbody tr.row-editable-active { background-color: #3b2c17 !important; }
+
+html[data-clet-theme="dark"] :is(.mgr-table-wrapper, .mgr-panel-form-card, .mgr-view-as-bar) {
+  background: var(--clet-bg);
+  border-color: var(--clet-border);
+  color: var(--clet-text);
+}
+html[data-clet-theme="dark"] .mgr-panel-form:not(.mgr-panel-form--in-dialog) { background: var(--clet-bg); }
+html[data-clet-theme="dark"] :is(.mgr-panel-form, .mgr-table-wrapper) h3 { color: var(--sidman-navy); }
+html[data-clet-theme="dark"] .mgr-view-as-bar label { color: var(--clet-text); }
+html[data-clet-theme="dark"] .mgr-table-wrapper td { border-color: var(--clet-border); color: var(--clet-text); }
+
+html[data-clet-theme="dark"] :is(.job-file-pill, .fin-ref-pill, .doc-count-btn, .fin-doc-count-btn, .doc-link-btn, .fin-doc-link, .mgr-doc-link, .ds-progress-history) {
+  background: var(--sidman-navy-050) !important;
+  border-color: var(--sidman-navy-200) !important;
+  color: var(--clet-text);
+}
+html[data-clet-theme="dark"] .ds-progress-history :is(.ds-progress-history-label, .ds-progress-history-body) { color: var(--clet-text); }
+html[data-clet-theme="dark"] .ds-metric-section-label { color: var(--clet-text-secondary); }
+
+html[data-clet-theme="dark"] :is(.mgr-panel-form, .fin-form) :is(input, select, textarea),
+html[data-clet-theme="dark"] .inv-totals .inv-deposit-input {
+  background: var(--clet-bg);
+  border-color: var(--clet-border);
+  color: var(--clet-text);
+}
+
+html[data-clet-theme="dark"] :is(.text-green, .inv-totals .bal dd) { color: #4ade80; }
+html[data-clet-theme="dark"] :is(.text-red, .fin-amt-debit, .mgr-inline-error) { color: #f87171; }
+html[data-clet-theme="dark"] .fin-amt-credit { color: #e0a36b; }
+html[data-clet-theme="dark"] .inv-section-title { color: var(--sidman-navy); }
+html[data-clet-theme="dark"] .rpt-bar-track { background: var(--sidman-navy-050); }
+
+/* Printed documents always go on white paper, whatever the screen theme. */
+@media print {
+  html, body { background: #fff !important; color-scheme: light !important; }
+}

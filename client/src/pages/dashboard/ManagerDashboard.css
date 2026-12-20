@@ -210,7 +210,7 @@
   border-color: #0A2A52;
   box-shadow: 0 0 0 3px rgba(255, 87, 34, 0.15);
 }
-.mgr-panel-form button { 
+.mgr-panel-form button[type="submit"] { 
   background: #0A2A52; 
   color: white; 
   border: none; 
@@ -221,12 +221,12 @@
   box-shadow: 0 2px 4px rgba(255, 87, 34, 0.2);
   transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
 }
-.mgr-panel-form button:hover { 
+.mgr-panel-form button[type="submit"]:hover { 
   background: #123c73; 
   transform: translateY(-1px);
   box-shadow: 0 4px 8px rgba(230, 74, 25, 0.3);
 }
-.mgr-panel-form button:active {
+.mgr-panel-form button[type="submit"]:active {
   transform: translateY(1px) scale(0.98);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15);
 }
@@ -649,8 +649,9 @@ tbody tr:hover {
 .rpt-cat-table th { text-align: left; padding: 0.5rem 1.5rem; font-size: 0.65rem;
   text-transform: uppercase; letter-spacing: 0.05em; color: var(--clet-text-secondary); }
 .rpt-cat-table td { padding: 0.5rem 1.5rem; border-top: 1px solid var(--clet-border); }
-.rpt-cat-table .c { text-align: center; }
-.rpt-cat-table .n { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+.rpt-cat-table th.c, .rpt-cat-table td.c { text-align: center; }
+.rpt-cat-table th.n, .rpt-cat-table td.n { text-align: right; }
+.rpt-cat-table td.n { font-variant-numeric: tabular-nums; font-weight: 600; }
 
 .rpt-section-head { margin: 0.5rem 0 0; font-size: 0.95rem; font-weight: 700;
   text-transform: uppercase; letter-spacing: 0.06em; border-bottom: 2px solid var(--clet-primary);

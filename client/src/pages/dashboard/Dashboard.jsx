@@ -4,12 +4,13 @@ import { getCurrentUser, serverLogout, displayNameFromEmail, initialsFromEmail }
 import { authFetch, fetchList } from '../../utils/authFetch';
 import { REGIMES, CONSIGNMENT_TYPES } from './shipmentOptions';
 import ProfileMenu from './components/ProfileMenu';
+import { sortRows, sortableColumns } from './components/tableSorting';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { FiPackage, FiClock, FiCheckCircle, FiCalendar, FiPlus, FiPaperclip, FiEdit2 } from 'react-icons/fi';
+import { FiPackage, FiClock, FiCheckCircle, FiCalendar, FiPlus, FiPaperclip, FiEdit2, FiGrid, FiDollarSign } from 'react-icons/fi';
 import {
-  ThemeProvider, AppLayout, AppHeader, AppHeaderActions, AppBody,
+  ThemeProvider, AppLayout, AppHeader, AppHeaderActions, AppSwitcher, AppBody,
   MetricCard, Card, CardHeader, CardTitle, CardActions, Badge, Tooltip, Dropdown, Combobox, Button,
   Table, TableHeader, TableSearch, TableContent, TableFooter, TablePagination, useTableState,
   Form, FormField, Field, FieldLabel, FieldControl, FieldDescription, FieldError, Input, Textarea, UploadField,
@@ -21,7 +22,12 @@ import '@rfdtech/components/style.css';
 import portalLogo from '../../assets/images/logo-trimmed.jpg';
 import './Dashboard.css';
 
-const DELIVERED_STATUSES = ['Delivered', 'Cleared At Port', 'Approved by Manager'];
+const SWITCHER_APPS = [
+  { id: 'executive', name: 'Executive Dashboard', icon: <FiGrid /> },
+  { id: 'finance', name: 'Finance Portal', icon: <FiDollarSign /> },
+];
+
+const DELIVERED_STATUSES = ['Delivered'];
 // The fixed manager/finance accounts are defined by the backend environment
 // (MANAGER_EMAIL / FINANCE_EMAIL) and identified to the client by `role` on the
 // session. Their addresses are deployment config, so they are never hardcoded
@@ -80,21 +86,6 @@ const progressFormSchema = z.object({
   status: z.string().trim().min(1, 'Status is required'),
   comment: z.string().trim().optional(),
 });
-
-function sortRows(rows, sort, accessors) {
-  const getValue = sort && accessors[sort.column];
-  if (!getValue) return rows;
-  const dir = sort.direction === 'desc' ? -1 : 1;
-  return [...rows].sort((a, b) => {
-    const av = getValue(a);
-    const bv = getValue(b);
-    if (av == null && bv == null) return 0;
-    if (av == null) return 1;
-    if (bv == null) return -1;
-    if (typeof av === 'number' && typeof bv === 'number') return (av - bv) * dir;
-    return String(av).localeCompare(String(bv)) * dir;
-  });
-}
 
 const SHIPMENT_ACCESSORS = {
   container: (s) => s.containerNo || s.container_number || '',
@@ -322,8 +313,10 @@ function DashboardInner() {
 
   const now = new Date();
   const oneWeekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
-  const deliveredCount = myShipments.filter(s => DELIVERED_STATUSES.includes(s.status) || Number(s.approved) === 1).length;
-  const pendingCount = myShipments.length - deliveredCount;
+  // Approval is separate from delivery: an approved shipment can still be at
+  // "BOE Received", so each card counts only what its label says.
+  const deliveredCount = myShipments.filter((s) => DELIVERED_STATUSES.includes(s.status)).length;
+  const pendingCount = myShipments.filter((s) => Number(s.approved) !== 1).length;
   const loggedThisWeekCount = myShipments.filter((s) => {
     const logged = new Date(s.timestamp || s.date_logged);
     return !isNaN(logged.getTime()) && logged.getTime() >= oneWeekAgo;
@@ -410,6 +403,17 @@ function DashboardInner() {
             <img src={portalLogo} alt="Sidman Freight Consult" className="ds-header-logo" />
           </div>
           <AppHeaderActions>
+            {isManager && (
+              <AppSwitcher
+                apps={SWITCHER_APPS}
+                title="Switch Portal"
+                triggerLabel="Switch portal"
+                onAppSelect={(app) => {
+                  if (app.id === 'executive') navigate('/manager-dashboard');
+                  else if (app.id === 'finance') navigate('/finance');
+                }}
+              />
+            )}
             <ProfileMenu
               apiUrl={API_URL}
               email={userEmail}
@@ -455,7 +459,7 @@ function DashboardInner() {
             <h4 className="ds-metric-section-label">All-Time</h4>
             <div className="ds-metric-grid">
               <MetricCard variant="soft" animate className="sidman-metric sidman-metric--navy" mark="hwemudua" icon={<FiPackage />} label="Total Shipments Logged" value={myShipments.length} description="All-time total" />
-              <MetricCard variant="soft" animate className="sidman-metric sidman-metric--amber" mark="mate-masie" icon={<FiClock />} label="Pending Review" value={pendingCount} description="Awaiting delivery/approval" />
+              <MetricCard variant="soft" animate className="sidman-metric sidman-metric--amber" mark="mate-masie" icon={<FiClock />} label="Pending Review" value={pendingCount} description="Awaiting manager approval" />
               <MetricCard variant="soft" animate className="sidman-metric sidman-metric--green" mark="akofena" icon={<FiCheckCircle />} label="Delivered" value={deliveredCount} description="All-time total" />
               <MetricCard variant="soft" animate className="sidman-metric sidman-metric--teal" mark="osram-ne-nsroma" icon={<FiCalendar />} label="Logged This Week" value={loggedThisWeekCount} description="Last 7 days" />
             </div>
@@ -472,7 +476,7 @@ function DashboardInner() {
             </CardHeader>
             <Table variant="soft" paramPrefix="my-shipments">
               <TableHeader><TableSearch placeholder="Search manifests..." /></TableHeader>
-              <TableContent variant="soft" columns={shipmentColumns} data={shipmentsPaged} rowKey={(s) => s.id} />
+              <TableContent variant="soft" columns={sortableColumns(shipmentColumns, shipmentsTable)} data={shipmentsPaged} rowKey={(s) => s.id} />
               <TableFooter><TablePagination totalPages={shipmentsTotalPages} totalItems={shipmentsSorted.length} /></TableFooter>
             </Table>
           </Card>

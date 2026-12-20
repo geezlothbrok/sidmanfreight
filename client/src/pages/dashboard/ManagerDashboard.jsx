@@ -4,6 +4,8 @@ import { getCurrentUser, serverLogout, displayNameFromEmail, initialsFromEmail }
 import { authFetch, fetchList, postForm } from '../../utils/authFetch';
 import { REGIMES, CONSIGNMENT_TYPES } from './shipmentOptions';
 import ProfileMenu from './components/ProfileMenu';
+import { sortRows, sortableColumns } from './components/tableSorting';
+import LoggedExportButton from './components/LoggedExportButton';
 import InvoiceManager from './components/InvoiceManager';
 import ReceiptManager from './components/ReceiptManager';
 import { Receipt } from 'lucide-react';
@@ -17,7 +19,6 @@ import { FiBarChart2, FiFileText, FiGrid, FiUsers, FiDollarSign, FiPackage, FiCl
 import {
   ThemeProvider, AppLayout, AppSidebar, AppBody, AppHeader, AppHeaderActions,   Sidebar, SidebarHeader, SidebarContent, SidebarFooter, SidebarNav, SidebarGroup, SidebarItem, SidebarLink,
   MetricCard, Card, CardHeader, CardTitle, CardActions, Button, Badge,
-  ExportButton,
   Table, TableHeader, TableSearch, TableContent, TableBulkActions, TableFooter, TablePagination, useTableState,
   ToastProvider, Toaster, useToast,
   Dialog, DialogPortal, DialogOverlay, DialogContent, DialogTitle, DialogDescription,
@@ -144,21 +145,6 @@ const shipmentFormSchema = z.object({
   customerId: z.string().optional(),
   notes: z.string().trim().optional(),
 });
-
-function sortRows(rows, sort, accessors) {
-  const getValue = sort && accessors[sort.column];
-  if (!getValue) return rows;
-  const dir = sort.direction === 'desc' ? -1 : 1;
-  return [...rows].sort((a, b) => {
-    const av = getValue(a);
-    const bv = getValue(b);
-    if (av == null && bv == null) return 0;
-    if (av == null) return 1;
-    if (bv == null) return -1;
-    if (typeof av === 'number' && typeof bv === 'number') return (av - bv) * dir;
-    return String(av).localeCompare(String(bv)) * dir;
-  });
-}
 
 const SHIPMENT_ACCESSORS = {
   id: (s) => s.id,
@@ -1083,7 +1069,8 @@ function ManagerDashboardInner() {
                     <Button variant="secondary" size="sm" onClick={handleRefreshClick} disabled={refreshing}>
                       <FiRefreshCw className={refreshing ? 'mgr-spin' : ''} /> Refresh
                     </Button>
-                    <ExportButton
+                    <LoggedExportButton
+                      onExport={logExport}
                       variant="secondary"
                       size="sm"
                       data={shipmentView === 'approved' ? approvedShipments : pendingShipments}
@@ -1099,8 +1086,8 @@ function ManagerDashboardInner() {
                 </CardHeader>
                 <Table variant="soft" paramPrefix="shipments">
                   <TableHeader><TableSearch placeholder="Search manifest feed..." /></TableHeader>
-                  <TableContent variant="soft"
-                    columns={shipmentColumns}
+                  <TableContent variant="soft" className="portal-selectable"
+                    columns={sortableColumns(shipmentColumns, shipmentsTable)}
                     data={shipmentsPaged}
                     rowKey={(s) => s.id}
                     selectable
@@ -1132,7 +1119,7 @@ function ManagerDashboardInner() {
               </CardHeader>
               <Table variant="soft" paramPrefix="employees">
                 <TableHeader><TableSearch placeholder="Search employees..." /></TableHeader>
-                <TableContent variant="soft" columns={employeeColumns} data={employeesPaged} rowKey={(e) => e.id} />
+                <TableContent variant="soft" columns={sortableColumns(employeeColumns, employeesTable)} data={employeesPaged} rowKey={(e) => e.id} />
                 <TableFooter><TablePagination totalPages={employeesTotalPages} totalItems={employeesSorted.length} /></TableFooter>
               </Table>
             </Card>
@@ -1145,7 +1132,7 @@ function ManagerDashboardInner() {
                 <DialogTitle>Add New Employee</DialogTitle>
                 <form onSubmit={handleAddEmployee} className="mgr-panel-form mgr-panel-form--in-dialog" style={{ marginTop: '1rem' }}>
                   <input type="text" placeholder="Full Employee Name" value={empName} onChange={e => setEmpName(e.target.value)} required />
-                  <input type="email" placeholder="Corporate Gmail Address" value={empEmail} onChange={e => setEmpEmail(e.target.value)} required />
+                  <input type="email" name="new-employee-email" autoComplete="off" placeholder="Corporate Gmail Address" value={empEmail} onChange={e => setEmpEmail(e.target.value)} required />
                   <input type="text" placeholder="Phone Number" value={empPhone} onChange={e => setEmpPhone(e.target.value)} required />
                   <Dropdown
                     aria-label="Department"
@@ -1155,7 +1142,7 @@ function ManagerDashboardInner() {
                     options={DEPARTMENTS}
                   />
                   <input type="number" step="0.01" min="0" placeholder="Base Salary Monthly (GH₵)" value={empSalary} onChange={e => setEmpSalary(e.target.value)} required />
-                  <input type="password" placeholder="Set Login Password (min. 6 characters)" value={empPassword} onChange={e => setEmpPassword(e.target.value)} minLength={6} required />
+                  <input type="password" name="new-employee-password" autoComplete="new-password" placeholder="Set Login Password (min. 6 characters)" value={empPassword} onChange={e => setEmpPassword(e.target.value)} minLength={6} required />
                   <Button type="submit" variant="primary">Add New Employee</Button>
                 </form>
               </DialogContent>
@@ -1203,7 +1190,7 @@ function ManagerDashboardInner() {
                       render={({ field, fieldState }) => (
                         <Field invalid={!!fieldState.error}>
                           <FieldLabel>Corporate Gmail Address</FieldLabel>
-                          <FieldControl><Input type="email" {...field} /></FieldControl>
+                          <FieldControl><Input type="email" autoComplete="off" {...field} /></FieldControl>
                           <FieldError>{fieldState.error?.message}</FieldError>
                         </Field>
                       )}
@@ -1547,7 +1534,7 @@ function ManagerDashboardInner() {
               <CardHeader><CardTitle>Payroll</CardTitle></CardHeader>
               <Table variant="soft" paramPrefix="payroll">
                 <TableHeader><TableSearch placeholder="Search payroll..." /></TableHeader>
-                <TableContent variant="soft" columns={payrollColumns} data={payrollPaged} rowKey={(e) => e.id} />
+                <TableContent variant="soft" columns={sortableColumns(payrollColumns, payrollTable)} data={payrollPaged} rowKey={(e) => e.id} />
                 <TableFooter><TablePagination totalPages={payrollTotalPages} totalItems={payrollSorted.length} /></TableFooter>
               </Table>
             </Card>
@@ -1660,7 +1647,8 @@ function ManagerDashboardInner() {
             <CardHeader>
               <CardTitle>Corporate Ledger History Audit</CardTitle>
               <CardActions>
-                <ExportButton
+                <LoggedExportButton
+                  onExport={logExport}
                   variant="secondary"
                   size="sm"
                   data={transactions}
@@ -1676,7 +1664,7 @@ function ManagerDashboardInner() {
             </CardHeader>
             <Table variant="soft" paramPrefix="ledger">
               <TableHeader><TableSearch placeholder="Search ledger entries..." /></TableHeader>
-              <TableContent variant="soft" columns={transactionColumns} data={transactionsPaged} rowKey={(t) => t.id} />
+              <TableContent variant="soft" columns={sortableColumns(transactionColumns, transactionsTable)} data={transactionsPaged} rowKey={(t) => t.id} />
               <TableFooter><TablePagination totalPages={transactionsTotalPages} totalItems={transactionsSorted.length} /></TableFooter>
             </Table>
           </Card>
@@ -1704,7 +1692,7 @@ function ManagerDashboardInner() {
               <CardHeader><CardTitle>System Audit Log</CardTitle></CardHeader>
               <Table variant="soft" paramPrefix="audit">
                 <TableHeader><TableSearch placeholder="Search audit log..." /></TableHeader>
-                <TableContent variant="soft" columns={auditColumns} data={auditPaged} rowKey={(a) => a.id} />
+                <TableContent variant="soft" columns={sortableColumns(auditColumns, auditTable)} data={auditPaged} rowKey={(a) => a.id} />
                 <TableFooter><TablePagination totalPages={auditTotalPages} totalItems={auditSorted.length} /></TableFooter>
               </Table>
             </Card>

@@ -68,6 +68,7 @@ function IncomeExpenseChart({ transactions }) {
         <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#eef0f3" />
         <XAxis dataKey="label" tick={{ fontSize: 12, fill: '#64748b' }} axisLine={{ stroke: '#e2e8f0' }} tickLine={false} />
         <YAxis
+          width={88}
           tick={{ fontSize: 12, fill: '#64748b' }}
           axisLine={false}
           tickLine={false}

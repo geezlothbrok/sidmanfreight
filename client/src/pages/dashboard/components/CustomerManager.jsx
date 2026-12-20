@@ -9,6 +9,7 @@ import {
 
 import { fetchList, postForm } from '../../../utils/authFetch';
 import ConfirmDelete from './ConfirmDelete';
+import { pageRows, sortRows, sortableColumns } from './tableSorting';
 
 /**
  * Customer records feeding the demographic breakdowns in the quarterly report.
@@ -29,6 +30,8 @@ const blank = () => ({
 });
 
 const opts = (list) => list.map((v) => ({ value: v, label: v }));
+
+const SORT_ACCESSORS = { name: (r) => r.name || '' };
 
 export default function CustomerManager({ apiUrl, canDelete, onToast }) {
   const [customers, setCustomers] = useState([]);
@@ -114,8 +117,7 @@ export default function CustomerManager({ apiUrl, canDelete, onToast }) {
   const q = (table.search || '').toLowerCase();
   const filtered = customers.filter((c) =>
     !q || `${c.name} ${c.phone} ${c.occupation} ${c.location}`.toLowerCase().includes(q));
-  const pageSize = table.pageSize || 10;
-  const paged = filtered.slice((table.page - 1) * pageSize, table.page * pageSize);
+  const { paged, totalPages } = pageRows(sortRows(filtered, table.sort, SORT_ACCESSORS), table);
 
   return (
     <>
@@ -131,10 +133,10 @@ export default function CustomerManager({ apiUrl, canDelete, onToast }) {
         {loadError ? <p className="mgr-inline-error rct-load-error">{loadError}</p> : null}
         <Table variant="soft" paramPrefix="customers">
           <TableHeader><TableSearch placeholder="Search customers..." /></TableHeader>
-          <TableContent variant="soft" columns={columns} data={paged} rowKey={(r) => r.id} />
+          <TableContent variant="soft" columns={sortableColumns(columns, table)} data={paged} rowKey={(r) => r.id} />
           <TableFooter>
             <TablePagination
-              totalPages={Math.max(1, Math.ceil(filtered.length / pageSize))}
+              totalPages={totalPages}
               totalItems={filtered.length}
             />
           </TableFooter>

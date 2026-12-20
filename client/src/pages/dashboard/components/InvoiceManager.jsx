@@ -13,6 +13,7 @@ import ConfirmDelete from './ConfirmDelete';
 import {
   DEFAULT_ITEMS, SECTION_LABELS, computeTotals, printInvoice,
 } from '../../../utils/invoiceDocument';
+import { pageRows, sortRows, sortableColumns } from './tableSorting';
 
 const money = (n) =>
   Number(n || 0).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -43,6 +44,11 @@ const blank = () => ({
   vat_rate: 20, deposit: 0, status: 'Draft', notes: '',
   items: DEFAULT_ITEMS.map((i) => ({ ...i })),
 });
+
+const SORT_ACCESSORS = {
+  invoice_no: (r) => r.invoice_no || '',
+  client_name: (r) => r.client_name || '',
+};
 
 export default function InvoiceManager({ apiUrl, onToast }) {
   const [invoices, setInvoices] = useState([]);
@@ -256,8 +262,7 @@ export default function InvoiceManager({ apiUrl, onToast }) {
     !table.search ||
     `${i.invoice_no} ${i.client_name} ${i.subject} ${i.bl_no}`.toLowerCase().includes(table.search.toLowerCase())
   );
-  const pageSize = table.pageSize || 10;
-  const paged = filtered.slice((table.page - 1) * pageSize, table.page * pageSize);
+  const { paged, totalPages } = pageRows(sortRows(filtered, table.sort, SORT_ACCESSORS), table);
 
   return (
     <>
@@ -273,10 +278,10 @@ export default function InvoiceManager({ apiUrl, onToast }) {
         {loadError ? <p className="mgr-inline-error rct-load-error">{loadError}</p> : null}
         <Table variant="soft" paramPrefix="invoices">
           <TableHeader><TableSearch placeholder="Search invoices..." /></TableHeader>
-          <TableContent variant="soft" columns={columns} data={paged} rowKey={(r) => r.id} />
+          <TableContent variant="soft" columns={sortableColumns(columns, table)} data={paged} rowKey={(r) => r.id} />
           <TableFooter>
             <TablePagination
-              totalPages={Math.max(1, Math.ceil(filtered.length / pageSize))}
+              totalPages={totalPages}
               totalItems={filtered.length}
             />
           </TableFooter>
